@@ -6,7 +6,7 @@ members = ["crates/*", "plugins/*", "examples/*"]
 async-trait = "0.1"
 axum = "0.8"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
-jsonschema = { version = "0.61", default-features = false }
+jsonschema = { version = "0.63", default-features = false }
 proptest = "1"
 regex = "1"
 serde-saphyr = "2.1"
