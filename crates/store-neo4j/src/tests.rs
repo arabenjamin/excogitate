@@ -272,6 +272,41 @@ async fn the_vector_index_answers_as_the_scan_would() {
     assert!(found.is_none());
 }
 
+/// Embeddings go through `db.create.setNodeVectorProperty` (32-bit floats;
+/// Cypher can't tell them from a list, so the size is measured, not tested)
+/// and read back exactly as written.
+#[tokio::test]
+async fn embeddings_are_written_as_vectors_and_read_back_exactly() {
+    use protocol::DataClass;
+    use store::{Store, UnitOfWork};
+    let Some((store, _turn)) = scratch().await else {
+        return;
+    };
+    let embedding = vec![0.1_f32, -0.25, 1.0 / 3.0];
+    let mut unit = UnitOfWork::new();
+    for op in one_note(0, DataClass::Private, embedding.clone()) {
+        unit = unit.with(op);
+    }
+    store.apply(unit).await.unwrap();
+    let mut rows = store
+        .graph
+        .execute(query(
+            "MATCH (c:Chunk) RETURN c.norm AS norm, c.embedding AS embedding",
+        ))
+        .await
+        .unwrap();
+    let row = rows.next().await.unwrap().unwrap();
+    assert!(row.get::<f64>("norm").unwrap() > 0.0);
+    #[expect(clippy::cast_possible_truncation, reason = "32-bit values, read as 64")]
+    let back: Vec<f32> = row
+        .get::<Vec<f64>>("embedding")
+        .unwrap()
+        .into_iter()
+        .map(|x| x as f32)
+        .collect();
+    assert_eq!(back, embedding);
+}
+
 /// How the vector index compares with the scan as a store grows, at a real
 /// embedding width. Run by hand against a database of its own, which it
 /// fills: `NEO4J_BENCH_URI` (and `NEO4J_BENCH_PASSWORD`), then

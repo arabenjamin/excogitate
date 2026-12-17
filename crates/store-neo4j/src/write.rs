@@ -351,12 +351,14 @@ async fn replace_chunks(
             .param("id", id.as_str()),
     )
     .await?;
-    let props: Vec<HashMap<String, BoltType>> = chunks.iter().map(codec::chunk_props).collect();
+    let props: Vec<HashMap<String, BoltType>> = chunks.iter().map(codec::chunk_write).collect();
     run(
         txn,
         query(
-            "MATCH (n:Note {id: $id}) UNWIND $chunks AS props \
-             CREATE (n)-[:HAS_CHUNK]->(c:Chunk) SET c = props",
+            "MATCH (n:Note {id: $id}) UNWIND $chunks AS chunk \
+             CREATE (n)-[:HAS_CHUNK]->(c:Chunk) SET c = chunk.props \
+             WITH c, chunk WHERE chunk.embedding IS NOT NULL \
+             CALL db.create.setNodeVectorProperty(c, 'embedding', chunk.embedding)",
         )
         .param("id", id.as_str())
         .param("chunks", props),

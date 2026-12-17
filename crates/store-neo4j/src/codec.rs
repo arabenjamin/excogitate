@@ -251,7 +251,26 @@ pub(crate) fn terms(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// A chunk's properties, for `CREATE (c:Chunk) SET c = $props`.
+/// A chunk to write: `props`, its properties, for `SET c = chunk.props`, and
+/// `embedding`, set apart by `db.create.setNodeVectorProperty`, which stores
+/// it as 32-bit floats: half the size of a list `SET` writes, which is 64-bit
+/// (measured on 5.26: 20K × 1024 took 192 MB as a list, 96 MB this way, the
+/// index the same either way). Cypher's `valueType` calls both a
+/// `LIST<FLOAT>`, and reads give back the same values.
+pub(crate) fn chunk_write(chunk: &Chunk) -> HashMap<String, BoltType> {
+    let embedding = chunk
+        .embedding
+        .as_ref()
+        .map(|values| values.iter().copied().map(f64::from).collect::<Vec<f64>>());
+    let mut props = chunk_props(chunk);
+    props.remove("embedding");
+    HashMap::from([
+        ("props".to_owned(), props.into()),
+        ("embedding".to_owned(), embedding.into()),
+    ])
+}
+
+/// A chunk's properties, embedding included, as a list.
 pub(crate) fn chunk_props(chunk: &Chunk) -> HashMap<String, BoltType> {
     let embedding = chunk
         .embedding
