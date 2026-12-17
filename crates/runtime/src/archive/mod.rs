@@ -32,6 +32,9 @@ pub use lines::{
 
 /// How many of a kind are read from the store at once.
 const PAGE: u32 = 500;
+/// How many records an empty store may hold that are all MCP listings
+/// (one a server).
+const LISTINGS_SEEN: u32 = 100;
 /// How many writes an import applies together.
 const BATCH: usize = 200;
 /// The manifest's file.
@@ -568,7 +571,17 @@ async fn check_empty(store: &dyn Store) -> Result<(), ArchiveError> {
     if !store.list_jobs(None, one).await?.items.is_empty() {
         held.push("jobs");
     }
-    if !store.list_all_records(one).await?.items.is_empty() {
+    // The MCP servers' listings are the runtime's cache, written as it
+    // opens the store for this import: they don't make it hold anything.
+    let some = store
+        .list_all_records(PageRequest::new(LISTINGS_SEEN, 0)?)
+        .await?;
+    if some.has_more
+        || some
+            .items
+            .iter()
+            .any(|record| record.record_type != mcp_remote::LISTING)
+    {
         held.push("records");
     }
     if !store.list_links(one).await?.items.is_empty() {
@@ -630,6 +643,8 @@ struct Writer<'a> {
     store: &'a dyn Store,
     pending: Vec<WriteOp>,
     written: usize,
+    /// Records of the export not written: MCP listings.
+    skipped: u64,
 }
 
 impl Writer<'_> {
@@ -673,11 +688,15 @@ pub async fn import(store: &dyn Store, directory: &Path) -> Result<Counts, Archi
         store,
         pending: Vec::new(),
         written: 0,
+        skipped: 0,
     };
     // Once anything is written, whatever stops the import leaves part of
     // the export in the store, and says so.
     match write_all(&mut writer, directory).await {
-        Ok(()) => Ok(manifest.counts),
+        Ok(()) => Ok(Counts {
+            records: manifest.counts.records - writer.skipped,
+            ..manifest.counts
+        }),
         Err(error @ ArchiveError::Partial { .. }) => Err(error),
         Err(error) if writer.written > 0 => Err(ArchiveError::Partial {
             written: writer.written,
@@ -705,7 +724,14 @@ async fn write_all(writer: &mut Writer<'_>, directory: &Path) -> Result<(), Arch
         writer.push(WriteOp::RestoreJob(line?.into())).await?;
     }
     for line in Lines::<RecordLine>::open(directory, "records.jsonl")? {
-        writer.push(WriteOp::PutRecord(line?.into())).await?;
+        let record = line?;
+        // This start listed the servers afresh; the export's would be second
+        // copies, from another time.
+        if record.record_type == mcp_remote::LISTING {
+            writer.skipped += 1;
+            continue;
+        }
+        writer.push(WriteOp::PutRecord(record.into())).await?;
     }
     // Links last, so both ends of each are in.
     writer.flush().await?;

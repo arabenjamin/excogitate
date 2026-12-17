@@ -409,3 +409,62 @@ async fn a_definition_name_that_couldnt_be_a_file_is_refused() {
     let why = refusal(import(&ready().await, &directory).await);
     assert!(why.contains("../../elsewhere"), "{why}");
 }
+
+/// The MCP servers' listings are the runtime's cache, written as it opens the
+/// store for an import: they don't make a store full, and an export's are
+/// left out, since that start listed the servers afresh.
+#[tokio::test]
+async fn mcp_listings_are_the_runtimes_cache_not_data() {
+    use std::sync::Arc;
+    let listing = |server: &str| mcp_remote::Listing {
+        server: server.to_owned(),
+        listed_at: at(5),
+        tools: vec![mcp_remote::Listed {
+            name: "a_tool".to_owned(),
+            description: "does a thing".to_owned(),
+            input_schema: json!({"type": "object"}),
+        }],
+    };
+    let from = Arc::new(filled().await);
+    let kept = mcp_remote::Listings::open(from.clone()).await.unwrap();
+    kept.put(&listing("devbox")).await.unwrap();
+    let directory = exported(&from, "listings").await;
+
+    let into = Arc::new(ready().await);
+    let fresh = mcp_remote::Listings::open(into.clone()).await.unwrap();
+    fresh.put(&listing("devbox")).await.unwrap();
+    let counts = import(into.as_ref(), &directory).await.unwrap();
+    let all = into
+        .list_all_records(PageRequest::new(100, 0).unwrap())
+        .await
+        .unwrap();
+    let listings = all
+        .items
+        .iter()
+        .filter(|record| record.record_type == mcp_remote::LISTING)
+        .count();
+    assert_eq!(
+        listings, 1,
+        "the fresh listing only, not a second from the export"
+    );
+    assert_eq!(
+        counts.records,
+        u64::try_from(all.items.len() - 1).unwrap(),
+        "the count is what was written"
+    );
+
+    // A listing beside anything else is a full store still.
+    let busy = Arc::new(ready().await);
+    mcp_remote::Listings::open(busy.clone())
+        .await
+        .unwrap()
+        .put(&listing("devbox"))
+        .await
+        .unwrap();
+    import(busy.as_ref(), &directory).await.unwrap();
+    let why = refusal(import(busy.as_ref(), &directory).await);
+    assert!(
+        why.contains("isn't empty") && why.contains("records"),
+        "{why}"
+    );
+}
