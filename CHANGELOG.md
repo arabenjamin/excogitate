@@ -3,6 +3,19 @@
 All notable changes are listed here. The file is generated from the
 Conventional Commits by [git-cliff](https://git-cliff.org) (`cliff.toml`).
 
+## [0.31.2] - 2026-12-17
+
+### Fixed
+
+- An import into a new store passes with MCP servers configured: opening
+  the store keeps each server's listing as a record, so the store was never
+  empty and every import was refused. The listings are the runtime's cache:
+  they don't count, and an export's are left out, since the start that
+  imports lists the servers afresh
+- Dependencies: `url` 2.5.9 (RUSTSEC-2026-0592), `serde_json` 1.0.157
+  (RUSTSEC-2026-0649, -0650, -0659), and `serde` 1.0.230 and
+  `pin-project-lite` 0.2.19 in place of yanked versions
+
 ## [0.31.1] - 2026-12-17
 
 ### Fixed
