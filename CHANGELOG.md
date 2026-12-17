@@ -3,6 +3,16 @@
 All notable changes are listed here. The file is generated from the
 Conventional Commits by [git-cliff](https://git-cliff.org) (`cliff.toml`).
 
+## [0.31.1] - 2026-12-17
+
+### Fixed
+
+- The Neo4j store writes a chunk's embedding as 32-bit floats
+  (`db.create.setNodeVectorProperty`), half the size of the 64-bit list it
+  wrote: 96 MB for 20K chunks of 1024 dimensions, not 192. The vector index
+  and the values read back are unchanged; chunks already stored keep their
+  lists until written again or exported and imported
+
 ## [0.31.0] - 2026-11-21
 
 ### Features
