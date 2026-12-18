@@ -3,6 +3,28 @@
 All notable changes are listed here. The file is generated from the
 Conventional Commits by [git-cliff](https://git-cliff.org) (`cliff.toml`).
 
+## [0.33.0] - 2026-12-18
+
+### Added
+
+- Plugins can flag a run for Harness²: `JobsCapability::flag` (and
+  `JobsFlag` on the wire) names a job the plugin started, one of its agent
+  steps, a kind and a note, for work found wrong after the run, such as a
+  failed check or a review that sent it back. The job must be the plugin's
+  and finished, and the step an agent step that ran. The picker counts a
+  flag as it counts a failed call: two runs flagged the same kind pick the
+  agent, and the note goes to the editor. A host that doesn't take flags
+  refuses (the trait's default)
+
+### Changed
+
+- **Breaking:** a run's opening messages, its task, are kept whole on its
+  trajectory up to 200,000 characters (other events still 16,000), and an
+  attempt's task may be as long: a one-call agent's task is its whole
+  context, which Harness² must replay as it was. `attempt_list`,
+  `attempt_view` and `pick_result` carry tasks up to 200,000 characters,
+  where they said 8,000
+
 ## [0.32.0] - 2026-12-18
 
 ### Changed
