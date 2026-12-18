@@ -3,6 +3,27 @@
 All notable changes are listed here. The file is generated from the
 Conventional Commits by [git-cliff](https://git-cliff.org) (`cliff.toml`).
 
+## [0.34.1] - 2026-12-18
+
+The release of 0.34.0's change: the `v0.34.0` tag was put on the feature
+commit, whose crates still said 0.33.0. Nothing else differs.
+
+### Added
+
+- **model:** a provider's dated allowance, for named work past its cap on
+  one day. A provider may list `allowances`: on its UTC day, the work of
+  the requesters it names (a job's `requested_by`, such as `plugin:dev` or
+  `owner`; a plugin's own model calls as `plugin:<name>`) is held to the
+  cap plus the extra, and any other work stays at the cap, both on the
+  provider's one account. It lapses with its day; work nobody asked for
+  and embeddings are never covered. `day_allowance_usd_micros` shows
+  today's (breaking)
+
+### Changed
+
+- **Breaking:** `RoutePolicy` gains `requested_by`, which the session fills
+  from its run: breaking for code that builds a `RoutePolicy`
+
 ## [0.33.0] - 2026-12-18
 
 ### Added
