@@ -84,6 +84,7 @@ pub struct Metrics {
     jobs_finished: Counters,
     spend_today: Family<Labels, Gauge>,
     day_caps: Family<Labels, Gauge>,
+    day_allowances: Family<Labels, Gauge>,
     /// Each label's values so far.
     seen: Mutex<HashMap<&'static str, HashSet<String>>>,
     /// Each open run's agent, oldest first, so a run's end is labelled too.
@@ -112,6 +113,7 @@ impl Default for Metrics {
             jobs_finished: Family::default(),
             spend_today: Family::default(),
             day_caps: Family::default(),
+            day_allowances: Family::default(),
             seen: Mutex::new(HashMap::new()),
             open: Mutex::new((HashMap::new(), VecDeque::new())),
         }
@@ -319,6 +321,11 @@ impl Metrics {
             self.day_caps
                 .get_or_create(&labels)
                 .set(i64::try_from(day.cap_usd_micros).unwrap_or(i64::MAX));
+            if day.account == "provider" {
+                self.day_allowances
+                    .get_or_create(&labels)
+                    .set(i64::try_from(day.allowance_usd_micros).unwrap_or(i64::MAX));
+            }
         }
     }
 
@@ -382,6 +389,13 @@ impl Metrics {
             "Each priced provider's and each person's day cap, in millionths of \
              a dollar, read when scraped",
             self.day_caps.clone(),
+        );
+        registry.register(
+            "day_allowance_usd_micros",
+            "Each priced provider's allowances for today (UTC), past its day \
+             cap, for the requesters they name, in millionths of a dollar; 0 \
+             on a day without one",
+            self.day_allowances.clone(),
         );
     }
 
@@ -480,6 +494,9 @@ pub(crate) struct DaySpend {
     pub(crate) name: String,
     pub(crate) spent_usd_micros: u64,
     pub(crate) cap_usd_micros: u64,
+    /// A provider's allowances today, for the requesters they name; 0 for a
+    /// person.
+    pub(crate) allowance_usd_micros: u64,
 }
 
 impl work::JobObserver for Metrics {
@@ -703,12 +720,14 @@ mod tests {
                 name: "openrouter".to_owned(),
                 spent_usd_micros: 1200,
                 cap_usd_micros: 500_000,
+                allowance_usd_micros: 250_000,
             },
             DaySpend {
                 account: "person",
                 name: "person:sam".to_owned(),
                 spent_usd_micros: 0,
                 cap_usd_micros: 0,
+                allowance_usd_micros: 0,
             },
         ]);
         let text = metrics.render("rt");
@@ -717,6 +736,7 @@ mod tests {
             r#"rt_jobs_finished_total{kind="harness",workflow="none",outcome="succeeded"} 1"#,
             r#"rt_spend_today_usd_micros{account="provider",name="openrouter"} 1200"#,
             r#"rt_day_cap_usd_micros{account="provider",name="openrouter"} 500000"#,
+            r#"rt_day_allowance_usd_micros{account="provider",name="openrouter"} 250000"#,
             r#"rt_spend_today_usd_micros{account="person",name="person:sam"} 0"#,
             r#"rt_day_cap_usd_micros{account="person",name="person:sam"} 0"#,
         ] {

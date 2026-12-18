@@ -173,6 +173,8 @@ impl ModelCapability for PluginModel {
             only_model: None,
             role: None,
             payer: context.payer,
+            // The plugin's own call is its work: `plugin:<name>`.
+            requested_by: Some(self.purpose.clone()),
         };
         let request = ChatRequest {
             messages: vec![Message::user(prompt)],

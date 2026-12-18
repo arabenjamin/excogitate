@@ -5,6 +5,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
+use chrono::NaiveDate;
 use reqwest::Url;
 use schema::{Refusal, YamlError};
 use schemars::JsonSchema;
@@ -70,6 +71,32 @@ pub struct ProviderConfig {
     #[serde(default)]
     #[schemars(length(max = 32), inner(length(min = 1, max = 64)))]
     pub paid_for: Vec<String>,
+    /// Extra spend on named UTC days, for the work of those named: a day's
+    /// development past the cap without raising it. Each lapses at the end
+    /// of its day.
+    #[serde(default)]
+    #[schemars(length(max = 16))]
+    pub allowances: Vec<AllowanceConfig>,
+}
+
+/// Extra a provider may spend on one UTC day, past its daily cap, for the
+/// work of the requesters it names (a job's `requested_by`, such as
+/// `plugin:dev` or `owner`). Other work stays at the cap.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AllowanceConfig {
+    /// The UTC day it's for.
+    pub day: NaiveDate,
+    /// How much more than the cap that work may spend that day.
+    #[schemars(range(min = 1, max = 1_000_000_000))]
+    pub extra_usd_micros: u64,
+    /// The requesters whose work may use it.
+    #[serde(rename = "for")]
+    #[schemars(length(min = 1, max = 16), inner(length(min = 1, max = 64)))]
+    pub requesters: Vec<String>,
+    /// Why, for whoever reads the configuration later.
+    #[schemars(length(min = 1, max = 200))]
+    pub why: String,
 }
 
 /// What a model can do. Agents ask for these, never for a model by name.
@@ -225,6 +252,48 @@ pub struct Provider {
     pub daily_cap_usd_micros: Option<u64>,
     /// The purposes that may use its priced models.
     pub paid_for: Vec<String>,
+    /// Extra spend on named days, for named requesters.
+    pub allowances: Vec<Allowance>,
+}
+
+/// A checked [`AllowanceConfig`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Allowance {
+    /// The UTC day it's for.
+    pub day: NaiveDate,
+    /// How much more than the cap.
+    pub extra_usd_micros: u64,
+    /// The requesters whose work may use it.
+    pub requesters: Vec<String>,
+}
+
+impl Provider {
+    /// The most it may spend on `day` for work `requested_by` asked for:
+    /// its daily cap, and the extra of that day's allowances naming the
+    /// requester. None when it has no cap.
+    #[must_use]
+    pub fn cap_on(&self, day: NaiveDate, requested_by: Option<&str>) -> Option<u64> {
+        let cap = self.daily_cap_usd_micros?;
+        // Work nobody asked for (a schedule, the runtime) is named by no
+        // allowance, so it stays at the cap.
+        let extra = requested_by.map_or(0, |who| self.allowance_on(day, Some(who)));
+        Some(cap.saturating_add(extra))
+    }
+
+    /// The extra on `day` for `requested_by`; with None, the day's
+    /// allowances in all (for the metrics, never for a cap).
+    #[must_use]
+    pub fn allowance_on(&self, day: NaiveDate, requested_by: Option<&str>) -> u64 {
+        self.allowances
+            .iter()
+            .filter(|allowance| allowance.day == day)
+            .filter(|allowance| {
+                requested_by.is_none_or(|who| allowance.requesters.iter().any(|r| r == who))
+            })
+            .fold(0, |sum, allowance| {
+                sum.saturating_add(allowance.extra_usd_micros)
+            })
+    }
 }
 
 /// A usable model.
@@ -397,7 +466,41 @@ fn resolve_provider(
             }
         },
     };
+    if !config.allowances.is_empty() && config.spend_cap_usd_micros_per_day.is_none() {
+        return Err(invalid(format!(
+            "provider {name}: an allowance is extra past a daily cap, so it needs spend_cap_usd_micros_per_day"
+        )));
+    }
+    let mut allowances = Vec::new();
+    for allowance in config.allowances {
+        if allowance.extra_usd_micros == 0 {
+            return Err(invalid(format!(
+                "provider {name}: the allowance for {} gives nothing (extra_usd_micros 0)",
+                allowance.day
+            )));
+        }
+        if allowance.requesters.is_empty()
+            || allowance.requesters.iter().any(|r| r.trim().is_empty())
+        {
+            return Err(invalid(format!(
+                "provider {name}: the allowance for {} must name who it's for",
+                allowance.day
+            )));
+        }
+        if allowance.why.trim().is_empty() {
+            return Err(invalid(format!(
+                "provider {name}: the allowance for {} must say why",
+                allowance.day
+            )));
+        }
+        allowances.push(Allowance {
+            day: allowance.day,
+            extra_usd_micros: allowance.extra_usd_micros,
+            requesters: allowance.requesters,
+        });
+    }
     Ok(Provider {
+        allowances,
         base_url: config.base_url.trim_end_matches('/').to_owned(),
         api_key,
         no_log: config.no_log,
@@ -563,6 +666,51 @@ mod tests {
             price,
         ));
         assert!(capped.unwrap().models()[0].is_paid());
+    }
+
+    #[test]
+    fn an_allowance_is_checked_when_loaded() {
+        fn provider(extra: &str) -> Result<Provider, ConfigError> {
+            let yaml = format!(
+                "{{name: p, base_url: 'http://a/v1', no_log: true, timeout_secs: 5{extra}}}"
+            );
+            let config: ProviderConfig = serde_saphyr::from_str(&yaml).unwrap();
+            resolve_provider(config, &|_| None)
+        }
+        let good = provider(
+            ", spend_cap_usd_micros_per_day: 5, paid_for: [x], allowances: [{day: 2026-12-18, extra_usd_micros: 9, for: [plugin:dev], why: a dev day}]",
+        )
+        .unwrap();
+        let day = NaiveDate::from_ymd_opt(2026, 12, 18).unwrap();
+        assert_eq!(good.cap_on(day, Some("plugin:dev")), Some(14));
+        assert_eq!(good.cap_on(day, Some("owner")), Some(5));
+        assert_eq!(good.cap_on(day, None), Some(5));
+        assert_eq!(
+            good.cap_on(day.succ_opt().unwrap(), Some("plugin:dev")),
+            Some(5)
+        );
+        assert_eq!(good.allowance_on(day, None), 9);
+        for (bad, says) in [
+            (
+                ", allowances: [{day: 2026-12-18, extra_usd_micros: 9, for: [a], why: w}]",
+                "needs spend_cap",
+            ),
+            (
+                ", spend_cap_usd_micros_per_day: 5, allowances: [{day: 2026-12-18, extra_usd_micros: 0, for: [a], why: w}]",
+                "gives nothing",
+            ),
+            (
+                ", spend_cap_usd_micros_per_day: 5, allowances: [{day: 2026-12-18, extra_usd_micros: 9, for: [], why: w}]",
+                "who it's for",
+            ),
+            (
+                ", spend_cap_usd_micros_per_day: 5, allowances: [{day: 2026-12-18, extra_usd_micros: 9, for: [a], why: ' '}]",
+                "say why",
+            ),
+        ] {
+            let error = provider(bad).unwrap_err().to_string();
+            assert!(error.contains(says), "{says}: {error}");
+        }
     }
 
     #[test]

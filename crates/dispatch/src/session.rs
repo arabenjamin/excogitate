@@ -689,6 +689,7 @@ impl Session {
             only_model: None,
             role: self.model_role.clone(),
             payer: self.config.subject.payer,
+            requested_by: self.config.subject.requested_by.clone(),
         };
         Ok((request, policy, estimate))
     }

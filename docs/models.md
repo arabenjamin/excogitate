@@ -23,7 +23,8 @@ The models left are tried cheapest first, and in configured order among equal
 prices. Before a call to a priced model, its worst case is reserved against
 the day cap of the person who asked, if a person did
 ([what a person may spend](api.md#what-a-person-may-spend)), and then against
-the provider's daily cap, so concurrent calls can't overrun either together. The
+the provider's daily cap, so concurrent calls can't overrun either together
+(and see [a day's allowance](#a-days-allowance) for going past it). The
 call then settles at what it really cost, or at the worst case if the server
 doesn't report usage. When the server reports what it billed, as a router
 does, the call costs the higher of that and the listed price. A router can send
@@ -151,3 +152,32 @@ Mark a model `json_schema` only once you've measured it that way. A server
 that enforces a schema while it decodes can mangle the reply: in one run,
 enforcement turned a short field into `", \"R` and dropped required lists, and
 the same model got every field right when it was only told the schema.
+
+## A day's allowance
+
+A provider's `allowances` let named work spend past its daily cap on one UTC
+day, without raising the cap:
+
+```yaml
+  - name: openrouter
+    spend_cap_usd_micros_per_day: 1000000
+    paid_for: [workflow, chat]
+    allowances:
+      - {day: 2026-12-19, extra_usd_micros: 1000000, for: [plugin:dev], why: "a dev day"}
+```
+
+- `for` names requesters: a job's `requested_by` (`plugin:dev`, `owner`,
+  `person:<slug>`), or a plugin's own model calls (`plugin:<name>`). On its
+  day, their work is held to the cap plus the extra; any other work stays at
+  the cap. Both count on the provider's one account, so the day's spend is
+  still in one place. Work nobody asked for (a schedule's, the runtime's)
+  is never covered.
+- It lapses at the end of its UTC day. An old entry does nothing and can be
+  removed.
+- It changes only the cap: `paid_for`, privacy, a run's budget and a
+  person's own day cap all still apply.
+- It needs a `spend_cap_usd_micros_per_day`, an `extra_usd_micros` above 0,
+  at least one requester and a `why`; the catalog refuses it otherwise.
+- `day_allowance_usd_micros` in [the metrics](metrics.md) shows today's.
+- Embeddings name no requester, so no allowance covers them.
+

@@ -1,5 +1,46 @@
 {
   "$defs": {
+    "AllowanceConfig": {
+      "additionalProperties": false,
+      "description": "Extra a provider may spend on one UTC day, past its daily cap, for the\nwork of the requesters it names (a job's `requested_by`, such as\n`plugin:dev` or `owner`). Other work stays at the cap.",
+      "properties": {
+        "day": {
+          "description": "The UTC day it's for.",
+          "format": "date",
+          "type": "string"
+        },
+        "extra_usd_micros": {
+          "description": "How much more than the cap that work may spend that day.",
+          "maximum": 1000000000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "for": {
+          "description": "The requesters whose work may use it.",
+          "items": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 16,
+          "minItems": 1,
+          "type": "array"
+        },
+        "why": {
+          "description": "Why, for whoever reads the configuration later.",
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "day",
+        "extra_usd_micros",
+        "for",
+        "why"
+      ],
+      "type": "object"
+    },
     "Capability": {
       "description": "What a model can do. Agents ask for these, never for a model by name.",
       "oneOf": [
@@ -139,6 +180,15 @@
       "additionalProperties": false,
       "description": "One endpoint.",
       "properties": {
+        "allowances": {
+          "default": [],
+          "description": "Extra spend on named UTC days, for the work of those named: a day's\ndevelopment past the cap without raising it. Each lapses at the end\nof its day.",
+          "items": {
+            "$ref": "#/$defs/AllowanceConfig"
+          },
+          "maxItems": 16,
+          "type": "array"
+        },
         "api_key_env": {
           "description": "The environment variable holding its API key, if it needs one.",
           "maxLength": 128,

@@ -293,6 +293,7 @@ impl Judges<'_> {
             only_model: only_model.map(str::to_owned),
             role: None,
             payer: None,
+            requested_by: None,
         };
         let request = ChatRequest {
             messages: vec![Message::system(system), Message::user(user)],

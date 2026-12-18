@@ -30,6 +30,9 @@ pub struct RoutePolicy {
     /// Who pays for a priced model, inside the provider's cap: the person
     /// who asked for the run. None for the owner, schedules and the runtime.
     pub payer: Option<protocol::Payer>,
+    /// Who asked for the work (a job's `requested_by`), which a provider's
+    /// allowance for the day may name. None when nobody did.
+    pub requested_by: Option<String>,
 }
 
 /// How many tokens a call could use, at most.
@@ -273,6 +276,7 @@ models:
             only_model: None,
             role: None,
             payer: None,
+            requested_by: None,
         }
     }
 

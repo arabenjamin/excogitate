@@ -72,6 +72,7 @@ Counters end in `_total`.
 | `jobs_finished_total` | `kind`, `workflow`, `outcome` | Job attempts ended: `succeeded`, `retried` (it will run again) or `dead` (its last attempt failed). `workflow` is the workflow a `workflow` job runs, `none` for other kinds |
 | `spend_today_usd_micros` | `account`, `name` | What each priced provider (`account="provider"`) and each person (`account="person"`, `name` their id) has spent or reserved today, UTC |
 | `day_cap_usd_micros` | `account`, `name` | Each one's day cap: a provider's `spend_cap_usd_micros_per_day`, a person's [own or the default](api.md#what-a-person-may-spend) |
+| `day_allowance_usd_micros` | `account`, `name` | Each priced provider's [allowances](models.md#a-days-allowance) for today, past its day cap, for the requesters they name; 0 on a day without one |
 
 A run whose agent isn't known when it ends, such as one that started before
 a restart, is counted under `agent="unknown"`.

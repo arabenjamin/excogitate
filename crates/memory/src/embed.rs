@@ -128,6 +128,9 @@ impl Embedder for GatewayEmbedder {
             only_model: None,
             role: None,
             payer: scope.payer,
+            // An embedding names no requester, so no allowance covers it:
+            // allowances are for a day's chat work past the cap.
+            requested_by: None,
         };
         self.gateway
             .embed(&policy, inputs)

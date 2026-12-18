@@ -315,12 +315,13 @@ impl Gateway {
     }
 
     /// Reserves the worst case on a priced model, from the payer's day cap
-    /// and then the provider's. Returns the cap that refused it, having
-    /// reserved nothing.
+    /// and then the provider's (with any allowance that day for the work's
+    /// requester). Returns the cap that refused it, having reserved nothing.
     async fn reserve(
         &self,
         candidate: &Candidate,
         payer: Option<Payer>,
+        requester: Option<&str>,
         at: DateTime<Utc>,
     ) -> Option<Rejection> {
         let model = &candidate.model;
@@ -337,7 +338,12 @@ impl Gateway {
             return Some(Rejection::OverPayerCap);
         }
         // Loading the catalog guarantees a priced model's provider has a cap.
-        let cap = model.provider.daily_cap_usd_micros.unwrap_or(0);
+        // Work an allowance names may go past it that day, by its extra;
+        // other work stays at the cap, on the same account.
+        let cap = model
+            .provider
+            .cap_on(at.date_naive(), requester)
+            .unwrap_or(0);
         if self
             .ledger
             .reserve(&model.provider.name, amount, cap, at)
@@ -401,6 +407,7 @@ impl Gateway {
         &self,
         candidates: Vec<Candidate>,
         payer: Option<Payer>,
+        requester: Option<&str>,
         tally: Option<&Abandoned>,
         call: F,
     ) -> Result<Answered<T>, GatewayError>
@@ -416,7 +423,10 @@ impl Gateway {
             }
             let model_name = candidate.model.name.clone();
             let reserved_at = Utc::now();
-            if let Some(refused) = self.reserve(&candidate, payer, reserved_at).await {
+            if let Some(refused) = self
+                .reserve(&candidate, payer, requester, reserved_at)
+                .await
+            {
                 at_cap.push((model_name, refused));
                 continue;
             }
@@ -513,6 +523,7 @@ impl Gateway {
             .first_success(
                 candidates,
                 policy.payer,
+                policy.requested_by.as_deref(),
                 abandoned,
                 |candidate| async move {
                     let model = &candidate.model;
@@ -567,10 +578,16 @@ impl Gateway {
         )?)?;
         let client = &self.client;
         let answered = self
-            .first_success(candidates, policy.payer, None, |candidate| async move {
-                let vectors = client.embed(&candidate.model, inputs).await?;
-                Ok((vectors, candidate.worst_case_usd_micros))
-            })
+            .first_success(
+                candidates,
+                policy.payer,
+                policy.requested_by.as_deref(),
+                None,
+                |candidate| async move {
+                    let vectors = client.embed(&candidate.model, inputs).await?;
+                    Ok((vectors, candidate.worst_case_usd_micros))
+                },
+            )
             .await?;
         Ok(Embedded {
             vectors: answered.value,
@@ -701,6 +718,7 @@ models:
             only_model: None,
             role: None,
             payer: None,
+            requested_by: None,
         }
     }
 
@@ -1071,6 +1089,52 @@ models:
         let error = gateway.chat(&policy, &request()).await.unwrap_err();
         assert!(error.to_string().contains("daily cap"), "{error}");
         assert_eq!(client.called().len(), 2);
+    }
+
+    /// A day's allowance lets the work it names past the provider's cap,
+    /// by its extra, on its day only; other work stays at the cap, counted
+    /// on the same account.
+    #[tokio::test]
+    async fn an_allowance_lets_the_work_it_names_past_the_cap_that_day() {
+        let today = Utc::now().date_naive();
+        let yesterday = today.pred_opt().unwrap();
+        let yaml = YAML.replace(
+            "spend_cap_usd_micros_per_day: 100, paid_for: [work]}",
+            &format!(
+                "spend_cap_usd_micros_per_day: 100, paid_for: [work],\n     allowances: [\n       {{day: {today}, extra_usd_micros: 80, for: [plugin:dev], why: a dev day}},\n       {{day: {yesterday}, extra_usd_micros: 1000, for: [plugin:dev, owner], why: gone}}]}}"
+            ),
+        );
+        let client = Arc::new(Scripted::new((0..6).map(|n| Ok(text(&n.to_string())))));
+        let ledger = Arc::new(MemoryLedger::new());
+        let gateway = Gateway::new(
+            catalog(&yaml),
+            Arc::clone(&client) as _,
+            Arc::clone(&ledger) as _,
+        );
+        let dev = RoutePolicy {
+            requested_by: Some("plugin:dev".to_owned()),
+            ..priced_policy()
+        };
+        let other = RoutePolicy {
+            requested_by: Some("owner".to_owned()),
+            ..priced_policy()
+        };
+        // 40 a call: dev work goes to 160 of its 180, past the cap of 100.
+        for _ in 0..4 {
+            gateway.chat(&dev, &request()).await.unwrap();
+        }
+        assert_eq!(ledger.spent("paid", today), 160);
+        let error = gateway.chat(&dev, &request()).await.unwrap_err();
+        assert!(error.to_string().contains("daily cap"), "{error}");
+        // Yesterday's allowance named the owner; today's doesn't.
+        let error = gateway.chat(&other, &request()).await.unwrap_err();
+        assert!(error.to_string().contains("daily cap"), "{error}");
+        let error = gateway
+            .chat(&priced_policy(), &request())
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("daily cap"), "{error}");
+        assert_eq!(client.called().len(), 4);
     }
 
     fn paid_by(cap: u64) -> (RoutePolicy, protocol::Payer) {

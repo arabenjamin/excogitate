@@ -463,6 +463,7 @@ impl crate::Runtime {
                     name: provider.name.clone(),
                     spent_usd_micros: spent,
                     cap_usd_micros: cap,
+                    allowance_usd_micros: provider.allowance_on(day, None),
                 }),
                 Err(error) => {
                     eprintln!("metrics: couldn't read {}'s spend: {error}", provider.name);
@@ -489,6 +490,7 @@ impl crate::Runtime {
                             name: person.id.clone(),
                             spent_usd_micros: spend.spent_usd_micros,
                             cap_usd_micros: spend.day_cap_usd_micros,
+                            allowance_usd_micros: 0,
                         }),
                         Err(error) => {
                             eprintln!("metrics: couldn't read {}'s spend: {error}", person.id);
