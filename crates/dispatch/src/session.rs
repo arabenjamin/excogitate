@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 use chrono::Utc;
 use events::{Event, EventSink};
 use model::{
-    Abandoned, Capability, ChatRequest, Completion, Gateway, GatewayError, Rejection, RoutePolicy,
-    ToolCall, ToolSpec, estimate_tokens,
+    Abandoned, Capability, ChatRequest, Completion, Gateway, GatewayError, Message, Rejection,
+    RoutePolicy, ToolCall, ToolSpec, estimate_tokens,
 };
 use protocol::{DataClass, RunId, Trust};
 use schema::{Refusal, Validator, bounded};
@@ -30,6 +30,9 @@ use crate::{
     ToolEntry, ToolRegistry, Totals,
 };
 
+/// The room a last round keeps for its answer, at most: the reply that
+/// [`Session::last_round`] makes sure still fits.
+const LAST_ANSWER_TOKENS: u32 = 8_192;
 /// The largest arguments any tool may be sent.
 const MAX_ARGUMENT_BYTES: usize = 256 * 1024;
 /// The most tools one run may be offered.
@@ -481,6 +484,42 @@ impl Session {
             .find(|enforced| enforced.needs_call(answer) && !enforced.ran && !enforced.reminded)?;
         enforced.reminded = true;
         Some(enforced.reminder())
+    }
+
+    /// The limit that makes the coming round the last this run can afford,
+    /// if one does: the last round by count, no tool call left, or tokens
+    /// for this request but not for another after it (each round resends
+    /// the conversation, so the next is at least as big, and an answer
+    /// needs room). That round is offered no tools, so the run ends with an
+    /// answer from what it found instead of none. None for a run offered
+    /// no tools: every round of it can answer.
+    pub(crate) fn last_round(
+        &self,
+        messages: &[Message],
+        max_output_tokens: u32,
+    ) -> Option<BudgetKind> {
+        let tools = self.tool_specs();
+        if tools.is_empty() {
+            return None;
+        }
+        let budget = self.config.budget;
+        if self.totals.rounds.saturating_add(1) >= budget.max_rounds {
+            return Some(BudgetKind::Rounds);
+        }
+        if self.totals.tool_calls >= budget.max_tool_calls {
+            return Some(BudgetKind::ToolCalls);
+        }
+        let probe = ChatRequest {
+            messages: messages.to_vec(),
+            tools,
+            max_output_tokens,
+            temperature: None,
+            response_schema: None,
+        };
+        let this = u64::from(estimate_tokens(&probe));
+        let answer = u64::from(max_output_tokens.min(LAST_ANSWER_TOKENS));
+        let left = budget.max_total_tokens.saturating_sub(self.totals.tokens);
+        (this.saturating_mul(2).saturating_add(answer) > left).then_some(BudgetKind::Tokens)
     }
 
     /// Keeps the claimed guardrails the final answer needed a call for that

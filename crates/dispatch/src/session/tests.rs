@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use super::*;
 use crate::{Effect, RegistryError, Tool, ToolDefinition, ToolFailure, ToolOutput};
+use model::Role;
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -1157,15 +1158,79 @@ async fn an_answer_cut_off_says_so() {
 }
 
 #[tokio::test]
-async fn a_model_that_never_stops_is_stopped_by_the_rounds_budget() {
+async fn a_model_that_never_stops_answers_in_its_last_round() {
     let client = Scripted::new(vec![calls("reader"); 20]);
     let reader = Fixture::new("reader", Effect::Read, Behavior::Good);
     let result = converse_with(FREE, Arc::clone(&client), &[reader], &["reader"], budget()).await;
-    assert_eq!(result.answer, None);
-    assert_eq!(result.receipt.outcome, Outcome::BudgetHit);
-    assert_eq!(result.receipt.budget_hit, Some(BudgetKind::Rounds));
-    assert!(result.stopped_because.unwrap().contains("rounds"));
-    assert_eq!(client.seen.lock().unwrap().len(), 3);
+    // Its third and last round offers no tools: what it says is the answer.
+    assert_eq!(result.answer.as_deref(), Some("looking"));
+    assert_eq!(result.receipt.outcome, Outcome::Answered);
+    assert_eq!(result.receipt.budget_hit, None);
+    let seen = client.seen.lock().unwrap();
+    assert_eq!(seen.len(), 3);
+    assert_ne!(seen[1].tools.len(), 0);
+    let last = &seen[2];
+    assert_eq!(last.tools.len(), 0);
+    // The history as plain text: no tool messages, the calls written in.
+    assert!(
+        last.messages
+            .iter()
+            .all(|m| m.role != Role::Tool && m.tool_calls.is_empty())
+    );
+    assert!(
+        last.messages
+            .iter()
+            .any(|m| m.content.starts_with("A tool's result"))
+    );
+    assert!(
+        last.messages
+            .iter()
+            .any(|m| m.content.contains("[called reader with"))
+    );
+    let note = &last.messages.last().unwrap().content;
+    assert!(
+        note.contains("last turn: the run has one round left"),
+        "{note}"
+    );
+}
+
+#[tokio::test]
+async fn the_last_round_comes_before_the_tokens_run_out() {
+    // The first round fits with room for another and an answer (twice the
+    // request, plus the 400 a reply may take); after it, the second doesn't.
+    let client = Scripted::new(vec![calls("reader"), says("found it", FinishReason::Stop)]);
+    let reader = Fixture::new("reader", Effect::Read, Behavior::Good);
+    let first = estimate_tokens(&ChatRequest {
+        messages: vec![Message::user("hello")],
+        tools: session_with(std::slice::from_ref(&reader), &["reader"], budget()).tool_specs(),
+        max_output_tokens: 400,
+        temperature: None,
+        response_schema: None,
+    });
+    let mut limits = budget();
+    limits.max_rounds = 10;
+    limits.max_total_tokens = 2 * u64::from(first) + 400 + 5;
+    let result = converse_with(FREE, Arc::clone(&client), &[reader], &["reader"], limits).await;
+    let seen = client.seen.lock().unwrap();
+    assert_eq!(
+        result.answer.as_deref(),
+        Some("found it"),
+        "{:?}",
+        result.stopped_because
+    );
+    assert!(
+        seen.last().unwrap().tools.is_empty(),
+        "the answering round had no tools"
+    );
+    assert!(
+        seen.last()
+            .unwrap()
+            .messages
+            .last()
+            .unwrap()
+            .content
+            .contains("tokens")
+    );
 }
 
 #[tokio::test]

@@ -40,14 +40,27 @@ ends. It routes only to models that can use tools when the run has any.
 - **The harness can make a call first** (`dispatch_for_harness`), with the
   same checks. The receipt marks it `by_harness`, and it won't take the last
   tool call a run has.
-- **Hitting a budget** ends the run at once, with no answer and
+- **The last round it can afford has no tools.** Before each round the
+  session checks whether it's the last: the last by count, no tool call
+  left, or tokens for this request but not for another after it (each
+  round resends the conversation, and an answer needs room, up to 8,192
+  tokens). That round is offered no tools, with the conversation as plain
+  text (tool calls written in, results as labelled user messages, since a
+  provider may refuse tool calls in a request without tools) and a note:
+  this is your last turn, answer from what you've found and say what you
+  couldn't check. The note is on the trajectory. A reply with only calls
+  in it ends as `budget_hit`, as before. A run offered no tools never
+  needs one.
+- **Hitting a budget** otherwise ends the run at once, with no answer and
   `stopped_because` saying which limit it was.
 
 ## Budgets
 
 Every run has limits on rounds, tool calls, writes, tokens, money, request size
 and time, with no defaults (`schemas/v1/budget.schema.json`). A refused call
-still counts, so a loop of bad calls ends. Hitting one is final for the run.
+still counts, so a loop of bad calls ends. Hitting one is final for the run;
+rounds, tool calls and tokens are seen coming, so the round before is the
+last and answers (above).
 
 What a tool spends counts too. It's told how much money, time and how many
 tool calls are left, and its cost goes on the receipt, whether it worked or
