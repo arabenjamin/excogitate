@@ -3,6 +3,19 @@
 All notable changes are listed here. The file is generated from the
 Conventional Commits by [git-cliff](https://git-cliff.org) (`cliff.toml`).
 
+## [0.32.0] - 2026-12-18
+
+### Changed
+
+- An agent's last affordable round has no tools, so a run near its rounds,
+  tool calls or tokens answers from what it found instead of ending with
+  nothing. The session sees the limit coming (the next request wouldn't
+  fit with room for an answer), sends the conversation as plain text with
+  a note that this is its last turn, and records the note on the
+  trajectory. A last reply of only tool calls still ends as `budget_hit`.
+  A loop that used to die at its cap with no answer (three dev research
+  and plan runs on 2026-12-18) now answers
+
 ## [0.31.2] - 2026-12-17
 
 ### Fixed
