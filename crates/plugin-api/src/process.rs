@@ -280,6 +280,21 @@ impl crate::JobsCapability for RemoteJobs {
         let found: Option<crate::wire::WireJobState> = self.0.call(context, call).await?;
         Ok(found.map(Into::into))
     }
+
+    async fn flag(
+        &self,
+        flag: crate::RunFlag,
+        context: ToolContext,
+    ) -> Result<crate::FlagKept, CapabilityError> {
+        let call = CapabilityCall::JobsFlag {
+            job_id: flag.job_id,
+            step: flag.step,
+            kind: flag.kind,
+            note: flag.note,
+        };
+        let kept: crate::wire::WireFlagKept = self.0.call(context, call).await?;
+        Ok(crate::FlagKept::new(kept.run))
+    }
 }
 
 /// Proxies for the capabilities the manifest declares. The host refuses to

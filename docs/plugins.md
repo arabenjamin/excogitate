@@ -101,6 +101,15 @@ kind of job. `job` reads a job back, with its result once it's finished; a
 workflow run is private, so a run that isn't gets its phase without the
 result. Each start and each read counts as one of the run's tool calls.
 
+**Flagging a run for Harness².** `flag` names a job the plugin started, one
+of its agent steps, a kind (`[a-z][a-z0-9_]*`, at most 32) and a note (at
+most 2,000 characters): what the plugin saw go wrong with that step's work
+later, such as a check that failed or a review that sent it back. The job
+must be the plugin's and finished, and the step an agent step that ran;
+anything else is refused. The flag is a Harness² record on the step's run,
+one per run and kind, and the picker counts it as it counts a failed call
+([harness](harness.md#what-to-improve)). It counts as a capability call.
+
 **In a Harness² probe,** a plugin's tools may run only if they're on the
 probe's read list, and even then a write through `records` or `memory`
 passes its checks and isn't made (a record is checked against its type's

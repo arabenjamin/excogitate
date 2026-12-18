@@ -294,6 +294,10 @@ impl Runtime {
             .marked_bad(Utc::now() - Span::days(RECENT_DAYS))
             .await
             .map_err(|error| error.to_string())?;
+        let flagged = self
+            .flagged(Utc::now() - Span::days(RECENT_DAYS))
+            .await
+            .map_err(|error| error.to_string())?;
         let reviewed: Reviewed = self
             .reviewed_since(Utc::now() - Span::days(RECENT_DAYS))
             .await
@@ -306,7 +310,7 @@ impl Runtime {
             names.insert(name.clone());
             match self.resting(&name, &tried).await? {
                 Some(why) => skipped.push(why),
-                None => own.push(evidence(&self.recent_runs(&name).await?, &marked)),
+                None => own.push(evidence(&self.recent_runs(&name).await?, &marked, &flagged)),
             }
         }
         let routed = self

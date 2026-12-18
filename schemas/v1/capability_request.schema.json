@@ -386,6 +386,47 @@
         },
         {
           "additionalProperties": false,
+          "description": "`JobsCapability::flag`.",
+          "properties": {
+            "job_id": {
+              "description": "The job.",
+              "format": "uuid",
+              "type": "string"
+            },
+            "kind": {
+              "description": "What went wrong, as a short name.",
+              "maxLength": 32,
+              "minLength": 1,
+              "type": "string"
+            },
+            "note": {
+              "description": "What was seen.",
+              "maxLength": 2000,
+              "minLength": 1,
+              "type": "string"
+            },
+            "op": {
+              "const": "jobs_flag",
+              "type": "string"
+            },
+            "step": {
+              "description": "Its agent step.",
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "job_id",
+            "step",
+            "kind",
+            "note"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "`MemoryCapability::store`.",
           "properties": {
             "op": {

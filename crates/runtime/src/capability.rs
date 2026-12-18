@@ -13,14 +13,15 @@ use chrono::Utc;
 use memory::{Memory, NewNote, NoteOrigin};
 use model::{Capability, ChatRequest, Gateway, Message, RoutePolicy};
 use plugin_api::{
-    CapabilityError, CapabilityUse, HttpCapability, HttpRequest, HttpResponse, JobPhase,
-    JobStarted, JobState, JobsCapability, MAX_IDEMPOTENCY_KEY, MAX_OUTSTANDING_JOBS,
+    CapabilityError, CapabilityUse, FlagKept, HttpCapability, HttpRequest, HttpResponse, JobPhase,
+    JobStarted, JobState, JobsCapability, MAX_FLAG_NOTE, MAX_IDEMPOTENCY_KEY, MAX_OUTSTANDING_JOBS,
     MemoryCapability, ModelCapability, ModelReply, NoteStored, NoteToStore, PluginCapability,
-    RunWorkflow, ToolContext,
+    RunFlag, RunWorkflow, ToolContext,
 };
 use plugin_host::{CapabilityMeter, CapabilitySource};
 use protocol::{Actor, DataClass, Trust};
-use store::{JobId, JobStatus, PageRequest, Store};
+use serde_json::Value;
+use store::{JobId, JobStatus, PageRequest, Store, UnitOfWork, WriteOp};
 use tools::HttpRequestTool;
 use uuid::Uuid;
 use work::{Enqueued, JobTransport, StoreTransport};
@@ -411,8 +412,97 @@ impl PluginJobs {
     }
 }
 
+impl PluginJobs {
+    /// Keeps `flag` as a Harness² record on the run of its job's step, once
+    /// the job is this plugin's and the step an agent step that ran.
+    async fn keep_flag(&self, flag: &RunFlag) -> Result<FlagKept, CapabilityError> {
+        if !harness::is_flag_kind(&flag.kind) {
+            return Err(CapabilityError::Refused(format!(
+                "{:?} isn't a flag's kind: lowercase letters, digits and _, from a letter, at most 32",
+                schema::bounded(&flag.kind)
+            )));
+        }
+        let note = flag.note.trim();
+        if note.is_empty() || note.chars().count() > MAX_FLAG_NOTE {
+            return Err(CapabilityError::Refused(format!(
+                "a flag's note is 1 to {MAX_FLAG_NOTE} characters"
+            )));
+        }
+        // Another's job is as good as not there.
+        let job = self
+            .store
+            .get_job(JobId::from_uuid(flag.job_id))
+            .await
+            .map_err(failed)?
+            .filter(|job| job.requested_by == self.requested_by)
+            .ok_or_else(|| {
+                CapabilityError::Refused(format!("no job {} of this plugin's", flag.job_id))
+            })?;
+        let run = job
+            .result
+            .as_ref()
+            .and_then(|result| result.get("steps"))
+            .and_then(Value::as_array)
+            .and_then(|steps| {
+                steps
+                    .iter()
+                    .find(|step| step.get("id").and_then(Value::as_str) == Some(flag.step.as_str()))
+            })
+            .and_then(|step| step.get("receipt"))
+            // A tool step runs no agent: there's nothing for Harness² in it.
+            .filter(|receipt| receipt.get("outcome").and_then(Value::as_str) != Some("direct"))
+            .and_then(|receipt| receipt.get("run"))
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                CapabilityError::Refused(format!(
+                    "job {} has no agent step {:?} that ran (a running job has none yet)",
+                    flag.job_id,
+                    schema::bounded(&flag.step)
+                ))
+            })?
+            .to_owned();
+        self.store
+            .register_records(&harness::declarations())
+            .await
+            .map_err(failed)?;
+        let kept = harness::Flag {
+            run: run.clone(),
+            kind: flag.kind.clone(),
+            note: note.to_owned(),
+            by: format!("plugin:{}", self.plugin),
+            at: Utc::now(),
+        };
+        let record = harness::record(
+            harness::FLAG_TYPE,
+            harness::flag_id(&run, &flag.kind),
+            &kept,
+            kept.at,
+        )
+        .map_err(failed)?;
+        self.store
+            .apply(UnitOfWork::new().with(WriteOp::PutRecord(record)))
+            .await
+            .map_err(failed)?;
+        Ok(FlagKept::new(run))
+    }
+}
+
 #[async_trait]
 impl JobsCapability for PluginJobs {
+    async fn flag(&self, flag: RunFlag, context: ToolContext) -> Result<FlagKept, CapabilityError> {
+        check_calls_left(&self.meter, context)?;
+        let begun = Instant::now();
+        let kept = self.keep_flag(&flag).await;
+        let used = CapabilityUse::new(
+            PluginCapability::Jobs,
+            format!("flag {} {}", flag.job_id, schema::bounded(&flag.step)),
+            kept.is_ok(),
+        )
+        .with_duration_ms(millis(begun));
+        self.meter.record(context.run, used);
+        kept
+    }
+
     async fn run_workflow(
         &self,
         run: RunWorkflow,
@@ -679,6 +769,95 @@ mod tests {
         let told = jobs.job(started.job_id, public).await.unwrap().unwrap();
         assert_eq!(told.result, None, "{seen:?}");
         assert_eq!(told.phase, seen.phase);
+    }
+
+    /// A plugin flags the run of an agent step of its own finished job; a
+    /// tool step, a running job, another plugin's job, or a bad kind is
+    /// refused. The flag is a Harness² record the picker reads.
+    #[tokio::test]
+    async fn a_plugin_flags_an_agent_step_of_its_own_job() {
+        let store = with_workflow().await;
+        let jobs = jobs_for("dev", &store);
+        let run = RunWorkflow::new("learn", json!({ "url": "https://example.com/f" }));
+        let started = jobs.run_workflow(run, here()).await.unwrap();
+        let flag = |step: &str, kind: &str| {
+            RunFlag::new(
+                started.job_id,
+                step,
+                kind,
+                "the review sent it back: no doc comments",
+            )
+        };
+        let running = jobs.flag(flag("work", "review_sent_back"), here()).await;
+        assert!(
+            matches!(&running, Err(CapabilityError::Refused(m)) if m.contains("no agent step")),
+            "{running:?}"
+        );
+        let id = JobId::from_uuid(started.job_id);
+        let now = Utc::now();
+        let kinds = [WORKFLOW_KIND.to_owned()];
+        store
+            .claim_job("w", &kinds, now, now + chrono::Duration::minutes(5))
+            .await
+            .unwrap();
+        let writer_run = RunId::generate().to_string();
+        store
+            .complete_job(
+                id,
+                "w",
+                json!({ "steps": [
+                    { "id": "look", "status": "ran", "receipt": { "run": "tool-run", "outcome": "direct" } },
+                    { "id": "work", "status": "ran", "receipt": { "run": writer_run, "outcome": "answered" } },
+                ] }),
+            )
+            .await
+            .unwrap();
+        let kept = jobs
+            .flag(flag("work", "review_sent_back"), here())
+            .await
+            .unwrap();
+        assert_eq!(kept.run, writer_run);
+        let found = store::RecordReader::query_records(
+            store.as_ref(),
+            store::RecordQuery::new(
+                harness::FLAG_TYPE.to_owned(),
+                PageRequest::new(10, 0).unwrap(),
+            ),
+        )
+        .await
+        .unwrap();
+        let flags: Vec<harness::Flag> = found
+            .items
+            .into_iter()
+            .map(|record| serde_json::from_value(record.data).unwrap())
+            .collect();
+        assert_eq!(flags.len(), 1);
+        assert_eq!(
+            (
+                flags[0].run.as_str(),
+                flags[0].kind.as_str(),
+                flags[0].by.as_str()
+            ),
+            (writer_run.as_str(), "review_sent_back", "plugin:dev")
+        );
+        for (refused, why) in [
+            (jobs.flag(flag("look", "x"), here()).await, "no agent step"),
+            (
+                jobs.flag(flag("work", "Bad Kind"), here()).await,
+                "isn't a flag's kind",
+            ),
+            (
+                jobs_for("other", &store)
+                    .flag(flag("work", "x"), here())
+                    .await,
+                "of this plugin's",
+            ),
+        ] {
+            assert!(
+                matches!(&refused, Err(CapabilityError::Refused(m)) if m.contains(why)),
+                "{refused:?}"
+            );
+        }
     }
 
     #[tokio::test]

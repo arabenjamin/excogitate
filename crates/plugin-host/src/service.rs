@@ -162,6 +162,16 @@ impl HostCalls {
         serde_json::to_value(wire).map_err(|error| CapabilityError::Failed(error.to_string()))
     }
 
+    async fn flag(
+        &self,
+        flag: plugin_api::RunFlag,
+        context: ToolContext,
+    ) -> Result<Value, CapabilityError> {
+        let kept = self.capabilities.jobs()?.flag(flag, context).await?;
+        serde_json::to_value(plugin_api::wire::WireFlagKept { run: kept.run })
+            .map_err(|error| CapabilityError::Failed(error.to_string()))
+    }
+
     async fn job(&self, job_id: Uuid, context: ToolContext) -> Result<Value, CapabilityError> {
         let found = self.capabilities.jobs()?.job(job_id, context).await?;
         serde_json::to_value(found.map(plugin_api::wire::WireJobState::from))
@@ -349,6 +359,15 @@ impl HostCalls {
                 self.run_workflow(run, context).await
             }
             CapabilityCall::JobsGet { job_id } => self.job(job_id, context).await,
+            CapabilityCall::JobsFlag {
+                job_id,
+                step,
+                kind,
+                note,
+            } => {
+                self.flag(plugin_api::RunFlag::new(job_id, step, kind, note), context)
+                    .await
+            }
             CapabilityCall::MemoryStore {
                 title,
                 text,

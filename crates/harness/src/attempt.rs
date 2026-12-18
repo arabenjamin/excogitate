@@ -26,7 +26,8 @@ pub(crate) const MAX_STEPS: usize = 512;
 const MAX_PROBLEMS: usize = 32;
 
 /// The longest task an agent is improved on.
-const MAX_TASK_CHARS: usize = 8000;
+/// The longest task: a one-call agent's whole context, as its run kept it.
+const MAX_TASK_CHARS: usize = 200_000;
 
 /// What to improve.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -58,7 +59,7 @@ pub struct Request {
     pub agent: String,
     /// For an agent: a task to run it on, such as one a real run got wrong.
     #[serde(default, skip_serializing_if = "String::is_empty")]
-    #[schemars(length(max = 8000))]
+    #[schemars(length(max = 200_000))]
     pub task: String,
     /// For a workflow: the inputs to run it on, checked against its inputs
     /// schema.
@@ -339,7 +340,7 @@ impl Replay {
 #[serde(deny_unknown_fields)]
 pub struct Replayed {
     /// The task.
-    #[schemars(length(max = 8000))]
+    #[schemars(length(max = 200_000))]
     pub task: String,
     /// The agent as it is, on the task.
     pub reference: Option<Probed>,

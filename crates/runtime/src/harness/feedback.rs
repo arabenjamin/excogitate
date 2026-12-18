@@ -2,7 +2,9 @@
 //! read back by the picker.
 
 use chrono::{DateTime, Utc};
-use harness::{FEEDBACK_TYPE, Feedback, FeedbackRequest, Mark, Marked, feedback_id};
+use harness::{
+    FEEDBACK_TYPE, FLAG_TYPE, Feedback, FeedbackRequest, Flag, Flagged, Mark, Marked, feedback_id,
+};
 use store::{
     FieldFilter, FieldOp, FieldValue, PageRequest, RecordQuery, StoreError, UnitOfWork, WriteOp,
 };
@@ -60,5 +62,34 @@ impl Runtime {
             .filter(|feedback| feedback.mark == Mark::Bad)
             .map(|feedback| (feedback.run, feedback.note))
             .collect())
+    }
+
+    /// The runs plugins flagged since `since`, each with its kinds and notes.
+    pub(crate) async fn flagged(&self, since: DateTime<Utc>) -> Result<Flagged, StoreError> {
+        self.harness_records().await?;
+        let found = self
+            .workflows
+            .store
+            .query_records(
+                RecordQuery::new(FLAG_TYPE.to_owned(), PageRequest::new(MAX_READ, 0)?)
+                    .with_filters(vec![FieldFilter::new(
+                        "at".to_owned(),
+                        FieldOp::Gte,
+                        FieldValue::Timestamp(since),
+                    )]),
+            )
+            .await?;
+        let mut flagged = Flagged::new();
+        for flag in found
+            .items
+            .into_iter()
+            .filter_map(|record| serde_json::from_value::<Flag>(record.data).ok())
+        {
+            flagged
+                .entry(flag.run)
+                .or_default()
+                .push((flag.kind, flag.note));
+        }
+        Ok(flagged)
     }
 }

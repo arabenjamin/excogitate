@@ -109,7 +109,9 @@ trajectories, and a person can read one over [REST](api.md#runs).
 - **A model step names what it passed over:** each model that failed the
   call first, or was left alone while it cooled, and why, under
   `fell_back` ([models](models.md#a-failing-model-is-left-alone-while-it-cools)).
-- **Long text is cut** at 16,000 characters and says so.
+- **Long text is cut** at 16,000 characters and says so, except a run's
+  opening messages, its task, kept up to 200,000: a one-call agent's task
+  is its whole context, and Harness² replays it as the run had it.
 - **A lost event doesn't stop the run.** The receipt counts it in
   `events_lost`.
 - **Trajectories hold private data,** the same as the run, so they aren't

@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use model::{ChatRequest, Completion, FinishReason, Gateway, Message, Role};
 use schema::bounded;
 
-use super::{ModelStop, Session, event_text};
+use super::{ModelStop, Session, event_text, task_event_text};
 use crate::trajectory::{Speaker, Step};
 use crate::{BudgetKind, Outcome, Receipt};
 
@@ -202,12 +202,20 @@ impl Session {
     /// the task and the instructions it ran under. Messages already recorded
     /// by [`Session::begin`] aren't recorded again.
     async fn record_messages(&mut self, messages: &[Message]) {
+        // What the run starts from is its task, kept whole (up to
+        // MAX_TASK_EVENT_CHARS) so Harness² can replay it; later messages
+        // are cut as every event is.
+        let opening = self.messages_recorded == 0;
         let new = messages.get(self.messages_recorded..).unwrap_or_default();
         self.messages_recorded = messages.len();
         for message in new {
             self.emit(Step::Message {
                 role: message.role.into(),
-                content: event_text(&message.content),
+                content: if opening {
+                    task_event_text(&message.content)
+                } else {
+                    event_text(&message.content)
+                },
                 tool_calls: message
                     .tool_calls
                     .iter()

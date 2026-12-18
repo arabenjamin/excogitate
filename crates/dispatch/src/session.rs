@@ -41,6 +41,8 @@ const MAX_OFFERED: usize = 64;
 const MAX_RECORDED_NAME_CHARS: usize = 64;
 /// How much of arguments or a reply goes in a trajectory event.
 const MAX_EVENT_CHARS: usize = 16_000;
+/// The longest a run's opening message is kept: its task, whole.
+const MAX_TASK_EVENT_CHARS: usize = 200_000;
 
 /// How many characters of a result go back to the model unless a config
 /// says otherwise.
@@ -193,8 +195,19 @@ fn recorded_name(name: &str) -> String {
 }
 
 fn event_text(text: &str) -> String {
-    let mut cut: String = text.chars().take(MAX_EVENT_CHARS).collect();
-    if text.chars().nth(MAX_EVENT_CHARS).is_some() {
+    bounded_to(text, MAX_EVENT_CHARS)
+}
+
+/// A run's opening messages, as its trajectory keeps them: its task, long
+/// enough for a one-call agent's whole context (a brief and the code it
+/// works on), so Harness² can replay the run as it was.
+fn task_event_text(text: &str) -> String {
+    bounded_to(text, MAX_TASK_EVENT_CHARS)
+}
+
+fn bounded_to(text: &str, most: usize) -> String {
+    let mut cut: String = text.chars().take(most).collect();
+    if text.chars().nth(most).is_some() {
         cut.push_str("… (cut)");
     }
     cut

@@ -242,6 +242,13 @@ real runs, and queues one attempt for it. Put it on a
   refused, or if the run ended without an answer.
 - **One failure is noise.** An agent is picked only when two or more runs went
   wrong the same way, and the agent with the most such runs wins.
+- **A plugin's flags count as failures.** A plugin can flag the run of an
+  agent step of a job it started, with a kind and a note
+  ([plugins](plugins.md), "Flagging a run for Harness²"): a check that failed,
+  a review that sent the work back. Two runs flagged the same kind are a
+  pattern (`flagged: <kind>`), as two failed calls are, and the newest
+  note goes to the editor as what was seen. That's how an agent that makes
+  no tool calls, whose work is judged later, can be improved.
 - **The owner's word isn't.** A run marked bad with
   `PUT /api/v1/runs/{id}/feedback` ([API](api.md#runs)) is enough on its
   own, and the owner's note goes to the editor with the task.
@@ -255,8 +262,9 @@ real runs, and queues one attempt for it. Put it on a
   point to is in the result's `routed`, and its attempt (`routed_job_id`)
   probes it as the route runs it (below). An agent picked from its own runs
   and from chats on the same day is attempted once.
-- **The task is the newest of those runs' own question,** and `why` says how the
-  runs went wrong.
+- **The task is the newest of those runs' own question,** up to 200,000
+  characters (a run keeps its task whole), and `why` says how the runs
+  went wrong.
 - **An agent is left alone** if it's held, was tried in the last 24 hours, or was
   changed in the last 24 hours. Whatever it skips, and why, is in the job's
   result ([schema](../schemas/v1/pick_result.schema.json)).

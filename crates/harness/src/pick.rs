@@ -7,11 +7,13 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::attempt::Request;
+use crate::flag::Flagged;
 
 /// How many runs must fail the same way.
 pub const MIN_REPEATS: usize = 2;
 /// The longest task taken from a run.
-const MAX_TASK_CHARS: usize = 8000;
+/// The longest task an attempt replays: a one-call agent's whole context.
+const MAX_TASK_CHARS: usize = 200_000;
 
 fn word(value: impl Serialize) -> String {
     serde_json::to_value(value)
@@ -178,14 +180,19 @@ pub fn private_only(evidence: &[Evidence]) -> Vec<String> {
     lines
 }
 
-/// An agent's own runs as evidence: each run's failure, and each run the
-/// owner marked bad.
+/// An agent's own runs as evidence: each run's failure, each run the owner
+/// marked bad, and each kind a plugin flagged a run (as `flagged: <kind>`,
+/// with the plugin's note; two runs the same kind are a pattern, as two
+/// failed calls are).
 #[must_use]
-pub fn evidence(recent: &Recent, marked: &Marked) -> Evidence {
+pub fn evidence(recent: &Recent, marked: &Marked, flagged: &Flagged) -> Evidence {
     let mut findings = Vec::new();
     for run in &recent.runs {
         if let Some(note) = marked.get(&run.run) {
             findings.extend(finding(run, MARKED_BAD.to_owned(), note.clone()));
+        }
+        for (kind, note) in flagged.get(&run.run).into_iter().flatten() {
+            findings.extend(finding(run, format!("flagged: {kind}"), Some(note.clone())));
         }
         if let Some(why) = failure(run) {
             findings.extend(finding(run, why, None));
@@ -406,16 +413,24 @@ pub fn best(evidence: &[Evidence]) -> Option<Pick> {
                 "runs"
             };
             let of = agent.of;
+            let who = if why.starts_with("flagged: ") {
+                "What was seen"
+            } else {
+                "The owner said"
+            };
             let owner = newest
                 .note
                 .as_ref()
-                .map(|note| format!(" The owner said: {note}."))
+                .map(|note| format!(" {who}: {note}."))
                 .unwrap_or_default();
             let said = format!(
                 "{repeats} of its last {of} {runs} went wrong the same way: {why}.{owner} \
                  The newest went: {}",
                 newest.calls
             );
+            // Within the request's 2,000 characters: a plugin's note may be
+            // long.
+            let said: String = said.chars().take(2000).collect();
             best = Some(Pick {
                 request: Request {
                     agent: agent.agent.clone(),
@@ -440,7 +455,7 @@ pub fn pick(agents: &[Recent]) -> Option<Pick> {
     let none = Marked::new();
     let evidence: Vec<Evidence> = agents
         .iter()
-        .map(|recent| evidence(recent, &none))
+        .map(|recent| evidence(recent, &none, &Flagged::new()))
         .collect();
     best(&evidence)
 }
@@ -566,7 +581,7 @@ mod tests {
         )];
         assert_eq!(pick(&only), None);
         let none = Marked::new();
-        let evidence = [evidence(&only[0], &none)];
+        let evidence = [evidence(&only[0], &none, &Flagged::new())];
         let lines = private_only(&evidence);
         let [line] = lines.as_slice() else {
             panic!("one line, not {lines:?}");
@@ -781,10 +796,45 @@ mod tests {
         let own = recent("helper", vec![run("q", None, Outcome::Answered)]);
         let mut marked = Marked::new();
         marked.insert("r".to_owned(), None);
-        let picked = best(&[evidence(&own, &marked)]).unwrap();
+        let picked = best(&[evidence(&own, &marked, &Flagged::new())]).unwrap();
         assert_eq!(
             (picked.request.agent.as_str(), picked.repeats),
             ("helper", 1)
+        );
+    }
+
+    #[test]
+    fn runs_a_plugin_flagged_the_same_kind_twice_pick_the_agent_with_its_notes() {
+        let mut first = run("write the metrics", None, Outcome::Answered);
+        "r1".clone_into(&mut first.run);
+        let mut second = run("write the handler", None, Outcome::Answered);
+        "r2".clone_into(&mut second.run);
+        let own = recent("dev-writer", vec![second.clone(), first.clone()]);
+        let mut flagged = Flagged::new();
+        flagged.insert(
+            first.run.clone(),
+            vec![(
+                "review_sent_back".to_owned(),
+                "missing doc comments".to_owned(),
+            )],
+        );
+        let once = best(&[evidence(&own, &Marked::new(), &flagged)]);
+        assert!(once.is_none(), "one flag is noise");
+        flagged.insert(
+            second.run.clone(),
+            vec![(
+                "review_sent_back".to_owned(),
+                "unwrap in the handler".to_owned(),
+            )],
+        );
+        let picked = best(&[evidence(&own, &Marked::new(), &flagged)]).unwrap();
+        assert_eq!(picked.failure, "flagged: review_sent_back");
+        assert_eq!(picked.repeats, 2);
+        assert_eq!(picked.request.task, "write the handler");
+        let why = picked.request.why.unwrap_or_default();
+        assert!(
+            why.contains("What was seen: unwrap in the handler"),
+            "{why}"
         );
     }
 }

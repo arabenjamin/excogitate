@@ -213,6 +213,20 @@ pub enum CapabilityCall {
         /// The job.
         job_id: Uuid,
     },
+    /// `JobsCapability::flag`.
+    JobsFlag {
+        /// The job.
+        job_id: Uuid,
+        /// Its agent step.
+        #[schemars(length(min = 1, max = 64))]
+        step: String,
+        /// What went wrong, as a short name.
+        #[schemars(length(min = 1, max = 32))]
+        kind: String,
+        /// What was seen.
+        #[schemars(length(min = 1, max = 2000))]
+        note: String,
+    },
     /// `MemoryCapability::store`.
     MemoryStore {
         /// A short title.
@@ -602,6 +616,15 @@ impl From<WireModelReply> for ModelReply {
 pub struct WireJobStarted {
     pub job_id: Uuid,
     pub already_existed: bool,
+}
+
+/// A flag kept, on the wire.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[allow(missing_docs, reason = "the field is FlagKept's")]
+pub struct WireFlagKept {
+    #[schemars(length(max = 36))]
+    pub run: String,
 }
 
 /// Where a job stands, on the wire.

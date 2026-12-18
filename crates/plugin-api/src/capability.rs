@@ -638,6 +638,62 @@ impl JobState {
     }
 }
 
+/// The longest a flag's note may be.
+pub const MAX_FLAG_NOTE: usize = 2000;
+
+/// What a plugin says went wrong with the run of an agent step of a job it
+/// started, seen after the run (a check that failed, a review that sent the
+/// work back). Harness² counts it as it counts a failed call: two runs of an
+/// agent flagged the same kind pick the agent, and the note goes to the
+/// editor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RunFlag {
+    /// The job.
+    pub job_id: uuid::Uuid,
+    /// The agent step of the job's workflow whose run went wrong.
+    pub step: String,
+    /// What went wrong, as a short name (`[a-z][a-z0-9_]*`, at most 32):
+    /// runs flagged the same kind went wrong the same way.
+    pub kind: String,
+    /// What was seen, at most [`MAX_FLAG_NOTE`] characters.
+    pub note: String,
+}
+
+impl RunFlag {
+    /// A flag on `step` of `job_id`.
+    #[must_use]
+    pub fn new(
+        job_id: uuid::Uuid,
+        step: impl Into<String>,
+        kind: impl Into<String>,
+        note: impl Into<String>,
+    ) -> Self {
+        Self {
+            job_id,
+            step: step.into(),
+            kind: kind.into(),
+            note: note.into(),
+        }
+    }
+}
+
+/// A flag kept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct FlagKept {
+    /// The run it marks.
+    pub run: String,
+}
+
+impl FlagKept {
+    /// A flag kept on `run`.
+    #[must_use]
+    pub fn new(run: impl Into<String>) -> Self {
+        Self { run: run.into() }
+    }
+}
+
 /// Starting work: workflow runs, each its own job. A plugin sees only the
 /// jobs it started.
 #[async_trait]
@@ -664,6 +720,21 @@ pub trait JobsCapability: Send + Sync + std::fmt::Debug {
         job_id: uuid::Uuid,
         context: ToolContext,
     ) -> Result<Option<JobState>, CapabilityError>;
+
+    /// Flags the run of an agent step of a job this plugin started, for
+    /// Harness² (see [`RunFlag`]). A host that doesn't take flags refuses.
+    ///
+    /// # Errors
+    ///
+    /// [`CapabilityError::Refused`] for a job that isn't this plugin's, a
+    /// step that isn't one of its agent steps or hasn't run, or a kind or
+    /// note out of bounds.
+    async fn flag(&self, flag: RunFlag, context: ToolContext) -> Result<FlagKept, CapabilityError> {
+        let _ = (flag, context);
+        Err(CapabilityError::Refused(
+            "this host doesn't take flags on runs".to_owned(),
+        ))
+    }
 }
 
 /// The capabilities handed to a plugin: those it declared and was granted.

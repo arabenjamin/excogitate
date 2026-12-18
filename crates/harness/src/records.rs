@@ -13,6 +13,7 @@ use crate::attempt::Attempt;
 use crate::calibrate::Calibration;
 use crate::change::{Change, Hold};
 use crate::feedback::{FEEDBACK_TYPE, Feedback};
+use crate::flag::{FLAG_TYPE, Flag};
 use crate::lesson::{LESSON_TYPE, Lesson};
 use crate::review::{REVIEW_TYPE, Review};
 
@@ -89,6 +90,13 @@ pub fn declarations() -> RecordDecls {
                 REVIEW_TYPE,
                 vec![
                     field("grounding", FieldKind::Text),
+                    field("at", FieldKind::Timestamp),
+                ],
+            ),
+            declared::<Flag>(
+                FLAG_TYPE,
+                vec![
+                    field("kind", FieldKind::Text),
                     field("at", FieldKind::Timestamp),
                 ],
             ),

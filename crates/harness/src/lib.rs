@@ -13,6 +13,7 @@ mod calibrate;
 mod change;
 mod cite;
 mod feedback;
+mod flag;
 mod flow;
 mod guard;
 mod lesson;
@@ -33,6 +34,7 @@ pub use change::{
 };
 pub use cite::Cite;
 pub use feedback::{FEEDBACK_TYPE, Feedback, FeedbackRequest, Mark, feedback_id};
+pub use flag::{FLAG_TYPE, Flag, Flagged, flag_id, is_flag_kind};
 pub use flow::{
     StepEdit, Target, apply_edits, check_edited_reads, check_workflow_edit, merge_edits, read_tools,
 };

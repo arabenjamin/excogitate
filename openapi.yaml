@@ -1622,7 +1622,7 @@ components:
           description: The agent as it is, on the task.
         task:
           description: The task.
-          maxLength: 8000
+          maxLength: 200000
           type: string
         verdict:
           anyOf:
@@ -1691,7 +1691,7 @@ components:
             type: string
         task:
           description: "For an agent: a task to run it on, such as one a real run got wrong."
-          maxLength: 8000
+          maxLength: 200000
           type: string
         why:
           description: What went wrong, if someone said.
