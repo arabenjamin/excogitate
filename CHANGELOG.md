@@ -3,6 +3,24 @@
 All notable changes are listed here. The file is generated from the
 Conventional Commits by [git-cliff](https://git-cliff.org) (`cliff.toml`).
 
+## [0.35.0] - 2026-12-19
+
+### Fixed
+
+- **model:** a call a model refuses goes on to the next model. A 400, 413
+  or 422 ended a call at the first model, on the reasoning that a request
+  the server calls bad would fail the same way anywhere; but models differ
+  in what they take (their context, parameters and filters), and through a
+  router a 400 may be one upstream provider's (an instance's dev plan
+  ended twice on OpenRouter's "Provider returned error" from one free
+  model, the role's other models never asked). Every failure now goes on,
+  up to the three attempts a call already had; a refusal still doesn't
+  cool the model
+
+### Changed
+
+- **Breaking:** `ModelError::worth_trying_elsewhere` is gone
+
 ## [0.34.1] - 2026-12-18
 
 The release of 0.34.0's change: the `v0.34.0` tag was put on the feature
