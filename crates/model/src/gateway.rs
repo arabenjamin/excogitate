@@ -461,15 +461,18 @@ impl Gateway {
                     if let Some(tally) = tally {
                         tally.add(charged);
                     }
-                    let go_on = error.worth_trying_elsewhere();
+                    // Every failure goes on to the next model, a refusal
+                    // too: models differ in what they take (their context,
+                    // parameters, filters), and through a router a 400 may
+                    // be one upstream provider's (2026-12-19: OpenRouter's
+                    // "Provider returned error" from one free model ended a
+                    // dev plan twice, its two other models never asked).
+                    // MAX_ATTEMPTS bounds a request that's bad everywhere.
                     failed_attempts.push(FailedAttempt {
                         model: model_name,
                         error,
                         cost_usd_micros: charged,
                     });
-                    if !go_on {
-                        break;
-                    }
                 }
             }
         }
@@ -861,18 +864,19 @@ models:
     }
 
     #[tokio::test]
-    async fn a_request_the_server_calls_bad_is_not_retried() {
-        let bad = ModelError::Status {
+    async fn a_request_one_model_refuses_goes_to_the_next() {
+        let refused = ModelError::Status {
             code: 400,
-            excerpt: String::new(),
+            excerpt: "Provider returned error".to_owned(),
         };
-        let client = Arc::new(Scripted::new([Err(bad), Ok(text("no"))]));
-        let error = gateway(Arc::clone(&client))
+        let client = Arc::new(Scripted::new([Err(refused), Ok(text("hi"))]));
+        let done = gateway(Arc::clone(&client))
             .chat(&policy(), &request())
             .await
-            .unwrap_err();
-        assert!(matches!(error, GatewayError::Failed(a) if a.len() == 1));
-        assert_eq!(client.called(), ["first"]);
+            .unwrap();
+        assert_eq!(done.model, "second");
+        assert_eq!(done.failed_attempts.len(), 1);
+        assert_eq!(client.called(), ["first", "second"]);
     }
 
     #[tokio::test]

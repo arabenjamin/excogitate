@@ -39,9 +39,11 @@ request that never got through settles at nothing. Either way the failed
 attempt's charge is on the run's receipt: added to the answer's cost when a
 later model answers, and on the failed call when none does.
 
-If a call fails, the next model is tried, up to three, unless the server
-said the request itself was bad. When no model can take a call, the error
-names every model and why.
+If a call fails, the next model is tried, up to three, whatever the
+failure: a refusal too, since models differ in what they take (their
+context, parameters and filters), and through a router such as OpenRouter
+a 400 may be one upstream provider's. A refusal doesn't cool the model.
+When no model can take a call, the error names every model and why.
 
 ### A failing model is left alone while it cools
 

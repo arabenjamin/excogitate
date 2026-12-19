@@ -45,19 +45,6 @@ pub enum ModelError {
 }
 
 impl ModelError {
-    /// Whether another model could do better. A request the server calls
-    /// malformed or too big would fail the same way anywhere.
-    #[must_use]
-    pub fn worth_trying_elsewhere(&self) -> bool {
-        !matches!(
-            self,
-            Self::Status {
-                code: 400 | 413 | 422,
-                ..
-            }
-        )
-    }
-
     /// Whether the request may have reached the model, so it may be billed:
     /// it timed out, or the server answered with something unusable. A
     /// refusal, a rate limit or a request that never got through isn't.
@@ -431,14 +418,12 @@ mod tests {
                 retry_after_secs: None
             }
         );
-        assert!(error.worth_trying_elsewhere());
 
         let base = failing(AxumStatus::BAD_REQUEST, "x".repeat(100_000)).await;
         let error = client
             .chat(&model_at(&base, false, 5), &request(), 5)
             .await
             .unwrap_err();
-        assert!(!error.worth_trying_elsewhere());
         assert!(error.to_string().chars().count() < 400);
     }
 
