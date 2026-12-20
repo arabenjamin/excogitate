@@ -136,6 +136,7 @@ fn credential_for(address: SocketAddr) -> Credential {
         prefix: "Key ".to_owned(),
         env: "THE_KEY".to_owned(),
         allow_insecure: true,
+        callers: Vec::new(),
     }
 }
 
@@ -466,6 +467,96 @@ async fn a_key_is_attached_and_never_reaches_the_model() {
     assert!(!got.to_string().contains(SECRET));
 }
 
+/// A credential scoped to a plugin goes only on that plugin's requests:
+/// never on a model's `http_request`, which may be reading a page that
+/// tells it where to send, nor on another plugin's. For one host, a
+/// caller's own credential comes before one for everyone.
+#[tokio::test]
+async fn a_scoped_key_goes_only_with_its_plugin() {
+    let server = serve_on("127.0.0.1:0", site()).await;
+    let config = HttpConfig {
+        credentials: vec![Credential {
+            methods: vec![Method::Post],
+            callers: vec!["plugin:dev".to_owned()],
+            ..credential_for(server.address)
+        }],
+        ..loopback_config()
+    };
+    let tool = tool_with(&config);
+    let dev = tool
+        .request_for_plugin("dev", plugin_api::HttpRequest::get(server.url("/echo")))
+        .await
+        .unwrap();
+    assert!(
+        dev.body.contains("x-api-key=Key [redacted]"),
+        "{}",
+        dev.body
+    );
+    let other = tool
+        .request_for_plugin("media", plugin_api::HttpRequest::get(server.url("/echo")))
+        .await
+        .unwrap();
+    assert!(!other.body.contains("x-api-key"), "{}", other.body);
+    let model = fetch(&tool, &server.url("/echo")).await;
+    assert!(
+        !model["body"].as_str().unwrap().contains("x-api-key"),
+        "{model}"
+    );
+    // The POST the credential allows is the plugin's alone.
+    let error = refused(
+        &tool,
+        json!({"url": server.url("/echo"), "method": "POST", "body": "x"}),
+    )
+    .await;
+    assert!(error.contains("isn't allowed"), "{error}");
+
+    // Its own before everyone's, on the same host.
+    let both = HttpConfig {
+        credentials: vec![
+            Credential {
+                prefix: "Everyone ".to_owned(),
+                ..credential_for(server.address)
+            },
+            Credential {
+                callers: vec!["plugin:dev".to_owned()],
+                ..credential_for(server.address)
+            },
+        ],
+        ..loopback_config()
+    };
+    let tool = tool_with(&both);
+    let dev = tool
+        .request_for_plugin("dev", plugin_api::HttpRequest::get(server.url("/echo")))
+        .await
+        .unwrap();
+    assert!(dev.body.contains("x-api-key=Key "), "{}", dev.body);
+    let model = fetch(&tool, &server.url("/echo")).await;
+    assert!(
+        model["body"]
+            .as_str()
+            .unwrap()
+            .contains("x-api-key=Everyone "),
+        "{model}"
+    );
+}
+
+#[test]
+fn a_credential_is_scoped_only_to_plugins() {
+    for bad in ["dev", "plugin:", "plugin:Dev", "agent:web", "plugin:a b"] {
+        let config = HttpConfig {
+            credentials: vec![Credential {
+                callers: vec![bad.to_owned()],
+                ..credential_for("127.0.0.1:1".parse().unwrap())
+            }],
+            ..loopback_config()
+        };
+        assert!(
+            HttpRequestTool::new(&config, &|_| Some(SECRET.to_owned())).is_err(),
+            "{bad} was taken"
+        );
+    }
+}
+
 #[tokio::test]
 async fn a_key_needs_https_unless_allowed() {
     let server = serve_on("127.0.0.1:0", site()).await;
@@ -582,7 +673,7 @@ async fn a_plugins_request_comes_back_typed_and_raw() {
     let server = serve_on("127.0.0.1:0", site()).await;
     let tool = tool();
     let page = tool
-        .request_for_plugin(plugin_api::HttpRequest::get(server.url("/page")))
+        .request_for_plugin("test", plugin_api::HttpRequest::get(server.url("/page")))
         .await
         .unwrap();
     assert_eq!(page.status, 200);
@@ -590,12 +681,12 @@ async fn a_plugins_request_comes_back_typed_and_raw() {
     assert!(!page.truncated);
     assert_eq!(page.note, None);
     let missing = tool
-        .request_for_plugin(plugin_api::HttpRequest::get(server.url("/missing")))
+        .request_for_plugin("test", plugin_api::HttpRequest::get(server.url("/missing")))
         .await
         .unwrap();
     assert_eq!(missing.status, 404);
     let image = tool
-        .request_for_plugin(plugin_api::HttpRequest::get(server.url("/png")))
+        .request_for_plugin("test", plugin_api::HttpRequest::get(server.url("/png")))
         .await
         .unwrap();
     assert_eq!(image.body, "");
@@ -610,12 +701,12 @@ async fn a_plugins_request_meets_the_same_schema_and_rules_as_a_models() {
     for n in 0..17 {
         crowded = crowded.with_header(format!("x-{n}"), "v");
     }
-    assert!(tool.request_for_plugin(crowded).await.is_err());
+    assert!(tool.request_for_plugin("test", crowded).await.is_err());
     let identity =
         plugin_api::HttpRequest::get(server.url("/page")).with_header("Host", "elsewhere");
-    assert!(tool.request_for_plugin(identity).await.is_err());
+    assert!(tool.request_for_plugin("test", identity).await.is_err());
     let blocked = plugin_api::HttpRequest::get("http://169.254.169.254/latest/meta-data");
-    assert!(tool.request_for_plugin(blocked).await.is_err());
+    assert!(tool.request_for_plugin("test", blocked).await.is_err());
     assert_eq!(server.hits(), 0);
 }
 

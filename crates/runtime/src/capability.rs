@@ -39,9 +39,10 @@ pub(crate) struct RuntimeCapabilities {
 }
 
 impl CapabilitySource for RuntimeCapabilities {
-    fn http(&self, _plugin: &str, meter: Arc<CapabilityMeter>) -> Arc<dyn HttpCapability> {
+    fn http(&self, plugin: &str, meter: Arc<CapabilityMeter>) -> Arc<dyn HttpCapability> {
         Arc::new(PluginHttp {
             tool: Arc::clone(&self.http),
+            plugin: plugin.to_owned(),
             meter,
         })
     }
@@ -99,6 +100,8 @@ fn millis(since: Instant) -> u64 {
 #[derive(Debug)]
 struct PluginHttp {
     tool: Arc<HttpRequestTool>,
+    /// The plugin, whose own credentials its requests may carry.
+    plugin: String,
     meter: Arc<CapabilityMeter>,
 }
 
@@ -128,7 +131,7 @@ impl HttpCapability for PluginHttp {
         let begun = Instant::now();
         let answer = self
             .tool
-            .request_for_plugin(request)
+            .request_for_plugin(&self.plugin, request)
             .await
             .map_err(|failure| CapabilityError::Refused(failure.message().to_owned()));
         let used = CapabilityUse::new(PluginCapability::Http, what, answer.is_ok())

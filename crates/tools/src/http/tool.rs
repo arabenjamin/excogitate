@@ -171,6 +171,8 @@ enum Placement {
 #[derive(Debug)]
 struct ResolvedCredential {
     host: String,
+    /// Who may have it attached (`plugin:<name>`); empty is everyone.
+    callers: Vec<String>,
     placement: Placement,
     secret: Secret,
     /// The key as it reads in a URL, which a response may echo back.
@@ -238,8 +240,20 @@ fn resolve_credentials(
                 },
                 _ => return Err(bad()),
             };
+            if credential.callers.iter().any(|caller| {
+                !caller.strip_prefix("plugin:").is_some_and(|name| {
+                    !name.is_empty()
+                        && name.len() <= 64
+                        && name.chars().all(|c| {
+                            c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-'
+                        })
+                })
+            }) {
+                return Err(bad());
+            }
             Ok(ResolvedCredential {
                 host: credential.host.to_ascii_lowercase(),
+                callers: credential.callers.clone(),
                 placement,
                 secret_in_url: Secret(
                     url::form_urlencoded::byte_serialize(secret.as_bytes()).collect(),
@@ -422,9 +436,26 @@ impl HttpRequestTool {
         Ok(())
     }
 
-    fn credential_for(&self, url: &Url) -> Result<Option<&ResolvedCredential>, ToolFailure> {
+    /// The credential a request from `caller` (`plugin:<name>`, or None for
+    /// a model's `http_request`) carries to the URL's host: one scoped to
+    /// the caller before one for everyone, and never one scoped to someone
+    /// else.
+    fn credential_for(
+        &self,
+        url: &Url,
+        caller: Option<&str>,
+    ) -> Result<Option<&ResolvedCredential>, ToolFailure> {
         let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
-        let Some(credential) = self.credentials.iter().find(|c| c.host == host) else {
+        let mine = |c: &&ResolvedCredential| {
+            c.host == host && caller.is_some_and(|caller| c.callers.iter().any(|c| c == caller))
+        };
+        let anyone = |c: &&ResolvedCredential| c.host == host && c.callers.is_empty();
+        let Some(credential) = self
+            .credentials
+            .iter()
+            .find(mine)
+            .or_else(|| self.credentials.iter().find(anyone))
+        else {
             return Ok(None);
         };
         if url.scheme() != "https" && !credential.allow_insecure {
@@ -549,8 +580,9 @@ impl HttpRequestTool {
     async fn follow(
         &self,
         first: Hop,
+        caller: Option<&str>,
     ) -> Result<(Response, Url, u32, Option<String>), ToolFailure> {
-        let credential = self.credential_for(&first.url)?;
+        let credential = self.credential_for(&first.url, caller)?;
         let mut hop = first;
         let mut redirects = 0;
         loop {
@@ -576,9 +608,9 @@ impl HttpRequestTool {
         }
     }
 
-    async fn fetch(&self, args: HttpArgs) -> Result<HttpResult, ToolFailure> {
+    async fn fetch(&self, args: HttpArgs, caller: Option<&str>) -> Result<HttpResult, ToolFailure> {
         let url = Url::parse(&args.url).map_err(|_| refuse("that isn't a valid URL"))?;
-        let credential = self.credential_for(&url)?;
+        let credential = self.credential_for(&url, caller)?;
         if !self.method_allowed(args.method, credential) {
             return Err(refuse(format!(
                 "{} isn't allowed here; allowed: {}",
@@ -604,7 +636,7 @@ impl HttpRequestTool {
             headers: self.request_headers(&args.headers)?,
             body: args.body,
         };
-        let (mut response, url, redirects, not_followed) = self.follow(first).await?;
+        let (mut response, url, redirects, not_followed) = self.follow(first, caller).await?;
         let status = response.status().as_u16();
         let content_type = response
             .headers()
@@ -631,8 +663,12 @@ impl HttpRequestTool {
     }
 
     /// One call, within the time limit.
-    async fn fetch_in_time(&self, args: HttpArgs) -> Result<HttpResult, ToolFailure> {
-        tokio::time::timeout(self.timeout, self.fetch(args))
+    async fn fetch_in_time(
+        &self,
+        args: HttpArgs,
+        caller: Option<&str>,
+    ) -> Result<HttpResult, ToolFailure> {
+        tokio::time::timeout(self.timeout, self.fetch(args, caller))
             .await
             .unwrap_or_else(|_| {
                 Err(ToolFailure::new(format!(
@@ -660,8 +696,10 @@ impl HttpRequestTool {
     /// [`ToolFailure`] if the request is refused or fails.
     pub async fn request_for_plugin(
         &self,
+        plugin: &str,
         request: HttpRequest,
     ) -> Result<HttpResponse, ToolFailure> {
+        let caller = format!("plugin:{plugin}");
         let arguments = plugin_arguments(request);
         let validator = PLUGIN_ARGUMENTS
             .as_ref()
@@ -671,7 +709,7 @@ impl HttpRequestTool {
             .map_err(|refusal| ToolFailure::new(refusal.to_string()))?;
         let args: HttpArgs = serde_json::from_value(arguments)
             .map_err(|error| ToolFailure::new(schema::bounded(&error.to_string())))?;
-        let result = self.fetch_in_time(args).await?;
+        let result = self.fetch_in_time(args, Some(&caller)).await?;
         Ok(
             HttpResponse::new(result.status, result.body.unwrap_or_default())
                 .with_truncated(result.truncated)
@@ -744,7 +782,7 @@ impl Tool for HttpRequestTool {
     async fn run(&self, arguments: Value, _: ToolContext) -> Result<ToolOutput, ToolFailure> {
         let args: HttpArgs = serde_json::from_value(arguments)
             .map_err(|error| ToolFailure::new(schema::bounded(&error.to_string())))?;
-        let result = self.fetch_in_time(args).await?;
+        let result = self.fetch_in_time(args, None).await?;
         let value = serde_json::to_value(result)
             .map_err(|error| ToolFailure::new(schema::bounded(&error.to_string())))?;
         Ok(ToolOutput::new(value, Trust::Untrusted))

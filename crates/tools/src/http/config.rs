@@ -79,6 +79,22 @@ pub struct Credential {
     /// Allow sending the key over plain http.
     #[serde(default)]
     pub allow_insecure: bool,
+    /// Who may have it attached: `plugin:<name>` for each plugin whose own
+    /// requests carry it. Empty, the default, is everyone, a model's
+    /// `http_request` included. A key that opens a sidecar a plugin drives
+    /// (one that writes, pushes or reads private data) belongs to that
+    /// plugin alone: a model that reads the web would otherwise carry it,
+    /// and a page could tell it where to send it. For one host, a caller's
+    /// own credential comes before one for everyone.
+    #[serde(default, rename = "for", skip_serializing_if = "Vec::is_empty")]
+    #[schemars(
+        length(max = 16),
+        inner(
+            length(min = 8, max = 72),
+            regex(pattern = r"^plugin:[a-z0-9][a-z0-9_-]{0,63}$")
+        )
+    )]
+    pub callers: Vec<String>,
 }
 
 /// Configuration for `http_request`.

@@ -69,6 +69,17 @@
           "minLength": 1,
           "type": "string"
         },
+        "for": {
+          "description": "Who may have it attached: `plugin:<name>` for each plugin whose own\nrequests carry it. Empty, the default, is everyone, a model's\n`http_request` included. A key that opens a sidecar a plugin drives\n(one that writes, pushes or reads private data) belongs to that\nplugin alone: a model that reads the web would otherwise carry it,\nand a page could tell it where to send it. For one host, a caller's\nown credential comes before one for everyone.",
+          "items": {
+            "maxLength": 72,
+            "minLength": 8,
+            "pattern": "^plugin:[a-z0-9][a-z0-9_-]{0,63}$",
+            "type": "string"
+          },
+          "maxItems": 16,
+          "type": "array"
+        },
         "header": {
           "description": "The header that carries it.",
           "maxLength": 64,

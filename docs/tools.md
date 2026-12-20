@@ -146,6 +146,11 @@ credentials:
   - host: search.example.net
     query: api_key                    # a service that takes its key no other way
     env: SEARCH_API_KEY
+  - host: builder.internal
+    header: x-builder-key
+    env: BUILDER_KEY
+    methods: [POST]
+    for: [plugin:builder]             # that plugin's own requests, never a model's
 ```
 
 Leaving out `blocked_ranges` keeps the built-in list. Replacing it removes
@@ -158,6 +163,17 @@ and the model's calls everywhere else stay GET and HEAD. The worst a model
 can do with them is what that API allows with your key, such as spending
 its quota. They don't follow a redirect off the host, since a request
 with a key never does.
+
+**A key for one plugin.** A credential with `for: [plugin:<name>, ...]`
+goes only on those plugins' own requests (their `http` capability), never
+on a model's `http_request` or another plugin's; without `for` it goes on
+everyone's. A key that opens something a plugin drives (a sidecar that
+writes, pushes or holds private data) should be its plugin's alone: a model
+that reads the web can be told by a page what to fetch and where to send
+it, and it would carry the key there. Its `methods` are that plugin's
+alone too, so a model can't POST to the host at all. For one host, a
+plugin's own credential comes before one for everyone, so a host can hold
+a narrow key for everyone and a wider one for one plugin.
 
 **Where the key goes.** A credential names a `header` (with an optional
 `prefix`) or a `query` parameter, one of the two. A query key is added as
