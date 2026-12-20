@@ -154,7 +154,7 @@
           "type": "string"
         },
         "reason": {
-          "description": "`rate_limited`, `timeout`, `unreachable`, `server_error`, `refused`,\n`bad_reply`, or `cooling` for one left alone after failing lately.",
+          "description": "`rate_limited`, `timeout`, `unreachable`, `server_error`, `refused`,\n`unavailable` (refused because its provider can't serve now),\n`bad_reply`, or `cooling` for one left alone after failing lately.",
           "maxLength": 32,
           "type": "string"
         }

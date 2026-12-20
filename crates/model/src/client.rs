@@ -36,6 +36,17 @@ pub enum ModelError {
         /// The start of what it said.
         excerpt: String,
     },
+    /// The server refused the call because the model can't serve now (a
+    /// provider behind a router that's degraded, overloaded or gone),
+    /// though its status says the request was at fault: `OpenRouter` passes
+    /// Nvidia's "DEGRADED function cannot be invoked" on as a 400.
+    #[error("the model server answered {code}: the model is unavailable: {excerpt}")]
+    Unavailable {
+        /// The HTTP status.
+        code: u16,
+        /// The part of what it said that says so.
+        excerpt: String,
+    },
     /// The reply was larger than anything a model should send.
     #[error("the model server's reply is too large")]
     TooLarge,
@@ -62,6 +73,7 @@ impl ModelError {
             Self::RateLimited { .. } => "rate_limited",
             Self::Status { code, .. } if *code >= 500 => "server_error",
             Self::Status { .. } => "refused",
+            Self::Unavailable { .. } => "unavailable",
             Self::TooLarge | Self::BadResponse(_) => "bad_reply",
         }
     }
@@ -81,6 +93,7 @@ impl ModelError {
             ),
             Self::Timeout | Self::Transport(_) => Some(DEFAULT_COOLING_SECS),
             Self::Status { code, .. } if *code >= 500 => Some(DEFAULT_COOLING_SECS),
+            Self::Unavailable { .. } => Some(UNAVAILABLE_COOLING_SECS),
             Self::Status { .. } | Self::TooLarge | Self::BadResponse(_) => None,
         }
     }
@@ -88,6 +101,35 @@ impl ModelError {
 
 /// How long a model is left alone after failing, unless it said.
 pub const DEFAULT_COOLING_SECS: u64 = 60;
+/// How long a model whose provider said it can't serve is left alone: an
+/// outage outlasts a rate limit (nemotron's endpoint was degraded all of
+/// 2026-12-19's evening, and every call tried it first).
+pub const UNAVAILABLE_COOLING_SECS: u64 = 300;
+/// What in a refusal's body says the model can't serve now, not that the
+/// request was wrong; matched in lower case on the whole body, which the
+/// excerpt would cut before it.
+const UNAVAILABLE: [&str; 5] = [
+    "degraded",
+    "temporarily unavailable",
+    "currently unavailable",
+    "no endpoints found",
+    "overloaded",
+];
+
+/// Whether a refusal's body says the model can't serve now, and the part
+/// of it that says so.
+fn unavailable(body: &str) -> Option<String> {
+    let lower = body.to_lowercase();
+    let at = UNAVAILABLE.iter().find_map(|marker| lower.find(marker))?;
+    // From a little before the marker; lower case keeps the byte offsets of
+    // ASCII, and a char boundary is found either way.
+    let mut start = at.saturating_sub(80);
+    while start > 0 && !body.is_char_boundary(start) {
+        start -= 1;
+    }
+    Some(bounded(body.get(start..).unwrap_or(body)))
+}
+
 /// The longest a model's own `retry-after` can keep it out of use.
 pub const MAX_COOLING_SECS: u64 = 900;
 
@@ -162,10 +204,21 @@ impl OpenAiClient {
             return Err(ModelError::RateLimited { retry_after_secs });
         }
         if !status.is_success() {
-            let excerpt = match &body {
-                Ok(bytes) => bounded(&String::from_utf8_lossy(bytes)),
+            let text = match &body {
+                Ok(bytes) => String::from_utf8_lossy(bytes).into_owned(),
                 Err(_) => String::new(),
             };
+            if let Some(excerpt) = status
+                .is_client_error()
+                .then(|| unavailable(&text))
+                .flatten()
+            {
+                return Err(ModelError::Unavailable {
+                    code: status.as_u16(),
+                    excerpt,
+                });
+            }
+            let excerpt = bounded(&text);
             return Err(ModelError::Status {
                 code: status.as_u16(),
                 excerpt,
@@ -402,6 +455,54 @@ mod tests {
             }
         );
         assert_eq!(error.cooling_secs(), Some(42));
+    }
+
+    /// `OpenRouter` passes a provider's outage on as a 400, with the reason
+    /// past the excerpt's cut: the model is unavailable, and cools for
+    /// five minutes, where a bad request doesn't cool at all.
+    #[tokio::test]
+    async fn a_provider_outage_behind_a_400_is_unavailable() {
+        let body = r#"{"error":{"message":"Provider returned error","code":400,"metadata":{"raw":"{\"status\":400,\"title\":\"Bad Request\",\"detail\":\"Function id '948fe171-ce7a-4332-8bc0-5e14e90259f9': DEGRADED function cannot be invoked\"}","provider_name":"Nvidia","is_byok":false}}}"#;
+        let client = OpenAiClient::new().unwrap();
+        let base = failing(AxumStatus::BAD_REQUEST, body.to_owned()).await;
+        let error = client
+            .chat(&model_at(&base, false, 5), &request(), 5)
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), "unavailable", "{error}");
+        assert_eq!(error.cooling_secs(), Some(UNAVAILABLE_COOLING_SECS));
+        assert!(!error.reached_the_model());
+        assert!(
+            error
+                .to_string()
+                .contains("DEGRADED function cannot be invoked"),
+            "{error}"
+        );
+
+        let bad = failing(
+            AxumStatus::BAD_REQUEST,
+            r#"{"error":{"message":"maximum context length exceeded"}}"#.to_owned(),
+        )
+        .await;
+        let error = client
+            .chat(&model_at(&bad, false, 5), &request(), 5)
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), "refused", "{error}");
+        assert_eq!(error.cooling_secs(), None);
+    }
+
+    #[test]
+    fn unavailable_finds_its_reason_in_any_case() {
+        assert!(unavailable("No endpoints found for x/y:free.").is_some());
+        assert!(unavailable("The model is OVERLOADED, try later").is_some());
+        assert!(unavailable("invalid tool schema").is_none());
+        let long = format!("{}é Temporarily unavailable", "é".repeat(300));
+        assert!(
+            unavailable(&long)
+                .unwrap()
+                .contains("Temporarily unavailable")
+        );
     }
 
     #[tokio::test]

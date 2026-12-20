@@ -757,6 +757,7 @@ components:
         reason:
           description: |-
             `rate_limited`, `timeout`, `unreachable`, `server_error`, `refused`,
+            `unavailable` (refused because its provider can't serve now),
             `bad_reply`, or `cooling` for one left alone after failing lately.
           maxLength: 32
           type: string

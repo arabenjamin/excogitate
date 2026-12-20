@@ -128,6 +128,7 @@ pub struct FellBack {
     #[schemars(length(max = 256))]
     pub model: String,
     /// `rate_limited`, `timeout`, `unreachable`, `server_error`, `refused`,
+    /// `unavailable` (refused because its provider can't serve now),
     /// `bad_reply`, or `cooling` for one left alone after failing lately.
     #[schemars(length(max = 32))]
     pub reason: String,
