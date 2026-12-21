@@ -3,6 +3,29 @@
 All notable changes are listed here. The file is generated from the
 Conventional Commits by [git-cliff](https://git-cliff.org) (`cliff.toml`).
 
+## [0.38.0] - 2026-12-21
+
+### Added
+
+- **tools:** `tools_list`, a fifth bundled tool and a read: every tool the
+  runtime has (bundled, each plugin's, each MCP server's) by name, with its
+  effect, the first 300 characters of its description and its required and
+  optional input fields, each cut marked. `effect` and `prefix` filter it,
+  `limit` (100, at most 200) and `offset` page it, and `total` and
+  `has_more` count what wasn't listed. It's filled once every tool is
+  registered and lists the whole registry, not what the calling agent may
+  call. Until now only an MCP client's `tools/list` had the list, and no
+  workflow step could call it. Its result is untrusted: descriptions come
+  from each tool's author
+
+### Fixed
+
+- **http:** a refused method, and `http_request`'s description, named
+  every credential's extra methods, hosts scoped to a plugin included
+  (`for: [plugin:x]`): an agent's refused POST was told where only a plugin
+  may POST, and invited to try. Now they name only where the caller itself
+  may send more than GET and HEAD
+
 ## [0.37.0] - 2026-12-21
 
 Also the release of 0.36.0's change: the `v0.36.0` tag was put on the
