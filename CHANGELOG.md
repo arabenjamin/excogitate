@@ -3,6 +3,43 @@
 All notable changes are listed here. The file is generated from the
 Conventional Commits by [git-cliff](https://git-cliff.org) (`cliff.toml`).
 
+## [0.37.0] - 2026-12-21
+
+Also the release of 0.36.0's change: the `v0.36.0` tag was put on the
+feature commit, whose crates still said 0.35.0, and it had no entry here.
+
+### Added
+
+- **model:** a reply billed with no text and no tool call is a failed
+  attempt, and the call goes on to the next model (three dev plans through
+  OpenRouter were billed for their whole 16,384-token output and returned
+  nothing; each was taken as an answer, and the role's next model never
+  asked). The empty attempt is charged what the server billed, not the
+  prompt's price, and doesn't cool the model. `ModelError::Empty` says the
+  tokens billed, those the server says were reasoning, why the reply ended,
+  and the server's id for the call; its `kind()` is `empty_reply`
+- **model:** a reply's id is kept (`ChatResponse::generation`, short and
+  plain only), and the reasoning tokens a server reports
+  (`Usage::reasoning_tokens`); `FinishReason::as_str`
+- **dispatch:** a receipt's model calls say why the answer ended
+  (`finish`), its `reasoning_tokens` and the server's id for it
+  (`generation`), each left out when unknown; `detail` names the models
+  that failed before the one that answered, and why
+- **http (0.36.0):** a credential can be kept to the plugins it's for:
+  `for: [plugin:<name>, ...]` puts it, and the methods it allows, on those
+  plugins' own requests only, never a model's `http_request` or another
+  plugin's. Without `for` it goes on everyone's, as before; for one host a
+  plugin's own credential comes before one for everyone. A `for` that isn't
+  `plugin:<name>` is refused at startup
+
+### Changed
+
+- **Breaking:** `ChatResponse` gains `generation`, `Usage` gains
+  `reasoning_tokens`, and `ModelError` gains `Empty`: breaking for code
+  that builds them or matches `ModelError` exhaustively
+- **Breaking (0.36.0):** `HttpRequestTool::request_for_plugin` takes the
+  plugin's name first
+
 ## [0.35.0] - 2026-12-19
 
 ### Fixed
