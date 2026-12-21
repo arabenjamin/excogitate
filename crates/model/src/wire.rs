@@ -101,6 +101,7 @@ pub(crate) fn embeddings_body(model: &Model, inputs: &[String]) -> Value {
 
 #[derive(Deserialize)]
 struct WireChat {
+    id: Option<String>,
     #[serde(default)]
     choices: Vec<WireChoice>,
     usage: Option<WireUsage>,
@@ -136,6 +137,12 @@ struct WireUsage {
     completion_tokens: Option<u32>,
     /// What a router billed, in dollars, if it says.
     cost: Option<f64>,
+    completion_tokens_details: Option<WireCompletionDetails>,
+}
+
+#[derive(Deserialize)]
+struct WireCompletionDetails {
+    reasoning_tokens: Option<u32>,
 }
 
 /// A reported cost in dollars as millionths of a dollar, rounded up. Anything
@@ -197,6 +204,9 @@ pub fn parse_chat(body: &[u8]) -> Result<ChatResponse, ModelError> {
             input_tokens: usage.prompt_tokens?,
             output_tokens: usage.completion_tokens?,
             reported_cost_usd_micros: reported_micros(usage.cost),
+            reasoning_tokens: usage
+                .completion_tokens_details
+                .and_then(|details| details.reasoning_tokens),
         })
     });
     let Some(choice) = wire.choices.into_iter().next() else {
@@ -221,6 +231,14 @@ pub fn parse_chat(body: &[u8]) -> Result<ChatResponse, ModelError> {
         tool_calls,
         finish: finish_reason(choice.finish_reason.as_deref()),
         usage,
+        // An id is the server's to choose: kept only if it's short and plain.
+        generation: wire.id.filter(|id| {
+            !id.is_empty()
+                && id.len() <= 128
+                && id
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'))
+        }),
     })
 }
 
@@ -305,6 +323,22 @@ mod tests {
     }
 
     #[test]
+    fn a_routers_id_and_reasoning_tokens_are_kept() {
+        let body = br#"{"id":"gen-1766-xyz","choices":[{"finish_reason":"length",
+            "message":{"role":"assistant","content":"","reasoning":"long thoughts"}}],
+            "usage":{"prompt_tokens":43489,"completion_tokens":16384,
+                     "completion_tokens_details":{"reasoning_tokens":16384},"cost":0.250818}}"#;
+        let reply = parse_chat(body).unwrap();
+        assert_eq!(reply.generation.as_deref(), Some("gen-1766-xyz"));
+        assert_eq!(reply.finish, FinishReason::Length);
+        assert_eq!(reply.usage.unwrap().reasoning_tokens, Some(16_384));
+        assert_eq!(reply.content, "");
+        // An id that isn't short and plain is dropped, not passed on.
+        let odd = br#"{"id":"gen 1\n<script>","choices":[{"message":{"content":"x"}}]}"#;
+        assert_eq!(parse_chat(odd).unwrap().generation, None);
+    }
+
+    #[test]
     fn a_reasoning_effort_is_sent_only_when_configured() {
         assert!(
             chat_body(&model("chat"), &request(false), 3)
@@ -376,6 +410,7 @@ mod tests {
                 input_tokens: 3,
                 output_tokens: 4,
                 reported_cost_usd_micros: None,
+                reasoning_tokens: None,
             })
         );
     }

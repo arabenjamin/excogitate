@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 use chrono::Utc;
 use events::{Event, EventSink};
 use model::{
-    Abandoned, Capability, ChatRequest, Completion, Gateway, GatewayError, Message, Rejection,
-    RoutePolicy, ToolCall, ToolSpec, estimate_tokens,
+    Abandoned, Capability, ChatRequest, Completion, FailedAttempt, Gateway, GatewayError, Message,
+    Rejection, RoutePolicy, ToolCall, ToolSpec, estimate_tokens,
 };
 use protocol::{DataClass, RunId, Trust};
 use schema::{Refusal, Validator, bounded};
@@ -211,6 +211,22 @@ fn bounded_to(text: &str, most: usize) -> String {
         cut.push_str("… (cut)");
     }
     cut
+}
+
+/// The models that failed before the one that answered, and why, for the
+/// receipt: an empty reply's id is how the server's record of it is found.
+fn failed_first(attempts: &[FailedAttempt]) -> Option<String> {
+    if attempts.is_empty() {
+        return None;
+    }
+    let said: Vec<String> = attempts
+        .iter()
+        .map(|attempt| format!("{}: {}", attempt.model, attempt.error))
+        .collect();
+    Some(bounded_to(
+        &format!("failed first: {}", said.join("; ")),
+        500,
+    ))
 }
 
 fn millis(duration: Duration) -> u64 {
@@ -839,7 +855,10 @@ impl Session {
             tokens_estimated: usage.is_none(),
             cost_usd_micros: completion.cost_usd_micros,
             failed_attempts: u32::try_from(completion.failed_attempts.len()).unwrap_or(u32::MAX),
-            detail: None,
+            detail: failed_first(&completion.failed_attempts),
+            finish: Some(completion.response.finish.as_str().to_owned()),
+            reasoning_tokens: usage.and_then(|usage| usage.reasoning_tokens.map(u64::from)),
+            generation: completion.response.generation.clone(),
         });
         (input_tokens, output_tokens)
     }
@@ -854,6 +873,9 @@ impl Session {
             cost_usd_micros: cost,
             failed_attempts: u32::try_from(failed_attempts).unwrap_or(u32::MAX),
             detail: Some(detail),
+            finish: None,
+            reasoning_tokens: None,
+            generation: None,
         });
     }
 

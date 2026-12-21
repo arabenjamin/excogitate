@@ -126,6 +126,19 @@ pub enum FinishReason {
     Other,
 }
 
+impl FinishReason {
+    /// Its name, as the wire format gives it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Stop => "stop",
+            Self::Length => "length",
+            Self::ToolCalls => "tool_calls",
+            Self::Other => "other",
+        }
+    }
+}
+
 /// Tokens a call used, as the server reported them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Usage {
@@ -137,6 +150,9 @@ pub struct Usage {
     /// says. A router that sends calls to several upstreams at different
     /// prices reports this, and it can be more than the listed price.
     pub reported_cost_usd_micros: Option<u64>,
+    /// Of the tokens written, those spent reasoning, if the server says: they
+    /// are billed but not in the reply's text.
+    pub reasoning_tokens: Option<u32>,
 }
 
 /// A model's reply.
@@ -150,6 +166,9 @@ pub struct ChatResponse {
     pub finish: FinishReason,
     /// What it used. Absent when the server didn't say.
     pub usage: Option<Usage>,
+    /// The server's id for the call, if it gave one: a router's is how its
+    /// own record of the call (upstream, tokens, cost) is looked up.
+    pub generation: Option<String>,
 }
 
 /// Overhead counted for each message's role and framing.

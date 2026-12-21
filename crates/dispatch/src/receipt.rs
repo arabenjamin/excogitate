@@ -120,9 +120,24 @@ pub struct ModelEntry {
     pub cost_usd_micros: u64,
     /// How many models failed before this one, or failed altogether.
     pub failed_attempts: u32,
-    /// What went wrong, when nothing answered.
+    /// What went wrong: when nothing answered, why; when a model answered
+    /// after others failed, which failed first and why.
     #[schemars(length(max = 512))]
     pub detail: Option<String>,
+    /// Why the answer ended (stop, length, `tool_calls`, other), when one
+    /// came.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = 16))]
+    pub finish: Option<String>,
+    /// Of the tokens written, those the server says were reasoning: billed,
+    /// and not in the answer's text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_tokens: Option<u64>,
+    /// The server's id for the call, by which a router's own record of it
+    /// (upstream, tokens, cost) is found.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = 128))]
+    pub generation: Option<String>,
 }
 
 /// What the run used.

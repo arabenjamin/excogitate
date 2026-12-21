@@ -449,12 +449,16 @@ impl Gateway {
                 Err(error) => {
                     self.cooling.start(&model_name, &error, (self.clock)());
                     // A request that may have reached the model may be
-                    // billed: charge the least such a call costs.
-                    let charged = if error.reached_the_model() {
-                        candidate.input_usd_micros
-                    } else {
-                        0
-                    };
+                    // billed: charge what the server said it billed, or else
+                    // the least such a call costs.
+                    let charged =
+                        error
+                            .billed_usd_micros()
+                            .unwrap_or(if error.reached_the_model() {
+                                candidate.input_usd_micros
+                            } else {
+                                0
+                            });
                     self.settle(&candidate, payer, charged, reserved_at).await;
                     // Counted now: if a later attempt is cut off, this one's
                     // charge is still the run's.
@@ -541,6 +545,21 @@ impl Gateway {
                                 .cost(usage.input_tokens, usage.output_tokens)
                                 .max(usage.reported_cost_usd_micros.unwrap_or(0))
                         });
+                    // A billed reply with no text and no tool asked for is no
+                    // answer: the next model is tried (owner, 2026-12-21).
+                    if response.content.trim().is_empty() && response.tool_calls.is_empty() {
+                        return Err(ModelError::Empty {
+                            output_tokens: response
+                                .usage
+                                .map_or(candidate.output_tokens, |usage| usage.output_tokens),
+                            reasoning_tokens: response
+                                .usage
+                                .and_then(|usage| usage.reasoning_tokens),
+                            finish: response.finish,
+                            generation: response.generation,
+                            cost_usd_micros: cost,
+                        });
+                    }
                     Ok((response, cost))
                 },
             )
@@ -641,7 +660,9 @@ pub(crate) mod test_support {
                 input_tokens: 1_000_000,
                 output_tokens: 0,
                 reported_cost_usd_micros: None,
+                reasoning_tokens: None,
             }),
+            generation: None,
         }
     }
 
@@ -691,7 +712,7 @@ mod tests {
     use super::test_support::{Scripted, text};
     use super::*;
     use crate::catalog::test_support::catalog;
-    use crate::{MemoryLedger, Message};
+    use crate::{FinishReason, MemoryLedger, Message, ToolCall, Usage};
     use protocol::DataClass;
 
     const YAML: &str = "
@@ -744,6 +765,72 @@ models:
 
     fn gateway(client: Arc<Scripted>) -> Gateway {
         Gateway::new(catalog(YAML), client, Arc::new(MemoryLedger::new()))
+    }
+
+    /// A reply billed for 16,384 tokens of reasoning with no text, as three
+    /// dev plans got through `OpenRouter` on 2026-12-20.
+    fn empty() -> ChatResponse {
+        ChatResponse {
+            content: "  \n".to_owned(),
+            tool_calls: vec![],
+            finish: FinishReason::Length,
+            usage: Some(Usage {
+                input_tokens: 1_000_000,
+                output_tokens: 16_384,
+                reported_cost_usd_micros: Some(250_818),
+                reasoning_tokens: Some(16_384),
+            }),
+            generation: Some("gen-17663-abc".to_owned()),
+        }
+    }
+
+    #[tokio::test]
+    async fn an_empty_reply_moves_to_the_next_model_and_is_charged_in_full() {
+        let client = Arc::new(Scripted::new([Ok(empty()), Ok(text("hi"))]));
+        let done = gateway(Arc::clone(&client))
+            .chat(&policy(), &request())
+            .await
+            .unwrap();
+        assert_eq!(done.model, "second");
+        assert_eq!(done.response.content, "hi");
+        assert_eq!(client.called(), ["first", "second"]);
+        let failed = &done.failed_attempts[0];
+        assert_eq!(failed.model, "first");
+        assert_eq!(failed.error.kind(), "empty_reply");
+        // What the server billed, not a guess at the prompt's price.
+        assert_eq!(failed.cost_usd_micros, 250_818);
+        assert!(done.cost_usd_micros >= 250_818, "{}", done.cost_usd_micros);
+        let said = failed.error.to_string();
+        assert!(
+            said.contains("billed for 16384 tokens written, 16384 of them reasoning")
+                && said.contains("ended by length (its whole output limit)")
+                && said.contains("gen-17663-abc"),
+            "{said}"
+        );
+        assert_eq!(
+            failed.error.cooling_secs(),
+            None,
+            "an empty reply doesn't cool it"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reply_of_only_tool_calls_is_an_answer() {
+        let mut calls = empty();
+        calls.content = String::new();
+        calls.finish = FinishReason::ToolCalls;
+        calls.tool_calls = vec![ToolCall {
+            id: "c".to_owned(),
+            name: "search".to_owned(),
+            arguments: "{}".to_owned(),
+        }];
+        let client = Arc::new(Scripted::new([Ok(calls)]));
+        let done = gateway(Arc::clone(&client))
+            .chat(&policy(), &request())
+            .await
+            .unwrap();
+        assert_eq!(done.model, "first");
+        assert_eq!(done.failed_attempts.len(), 0);
     }
 
     #[tokio::test]

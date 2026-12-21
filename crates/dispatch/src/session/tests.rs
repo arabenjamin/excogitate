@@ -503,6 +503,7 @@ impl ModelClient for Canned {
             tool_calls: vec![],
             finish: FinishReason::Stop,
             usage: self.usage,
+            generation: None,
         })
     }
 
@@ -554,6 +555,7 @@ fn says(content: &str, finish: FinishReason) -> ChatResponse {
         tool_calls: vec![],
         finish,
         usage: USED,
+        generation: None,
     }
 }
 
@@ -563,6 +565,7 @@ fn calls(name: &str) -> ChatResponse {
         tool_calls: vec![call(name, GOOD_ARGS)],
         finish: FinishReason::ToolCalls,
         usage: USED,
+        generation: None,
     }
 }
 
@@ -626,6 +629,7 @@ const USED: Option<Usage> = Some(Usage {
     input_tokens: 10,
     output_tokens: 20,
     reported_cost_usd_micros: None,
+    reasoning_tokens: None,
 });
 
 #[tokio::test]
@@ -702,6 +706,7 @@ async fn the_token_budget_stops_the_run() {
         input_tokens: 5000,
         output_tokens: 5000,
         reported_cost_usd_micros: None,
+        reasoning_tokens: None,
     }));
     let gateway = gateway(FREE, client);
     let mut session = session_with(&[], &[], budget());
@@ -1652,6 +1657,7 @@ fn calls_with(name: &str, arguments: &str) -> ChatResponse {
         tool_calls: vec![call(name, arguments)],
         finish: FinishReason::ToolCalls,
         usage: USED,
+        generation: None,
     }
 }
 
@@ -1823,4 +1829,48 @@ models:
     // The second run doesn't ask m1 at all: it's cooling.
     assert_eq!(seen[1], [pair("m1", "cooling")]);
     assert_eq!(*client.asked.lock().unwrap(), ["m1", "m2", "m2"]);
+}
+
+#[tokio::test]
+async fn the_receipt_says_why_an_answer_ended() {
+    let client = Canned::new(USED);
+    let gateway = gateway(FREE, client);
+    let mut session = session_with(&[], &[], budget());
+    session.call_model(&gateway, &[], request()).await.unwrap();
+    let receipt = session.finish(Outcome::Answered).await;
+    let call = &receipt.model_calls[0];
+    assert_eq!(call.finish.as_deref(), Some("stop"));
+    assert_eq!(call.detail, None, "nothing failed first");
+    assert_eq!(call.reasoning_tokens, None);
+}
+
+#[test]
+fn the_models_that_failed_first_are_named_with_why() {
+    assert_eq!(failed_first(&[]), None);
+    let empty = FailedAttempt {
+        model: "claude-haiku".to_owned(),
+        error: ModelError::Empty {
+            output_tokens: 16_384,
+            reasoning_tokens: Some(16_000),
+            finish: FinishReason::Length,
+            generation: Some("gen-1".to_owned()),
+            cost_usd_micros: 8_712,
+        },
+        cost_usd_micros: 8_712,
+    };
+    let said = failed_first(&[empty]).unwrap();
+    assert!(
+        said.starts_with("failed first: claude-haiku: the model's reply was empty")
+            && said.contains("16000 of them reasoning")
+            && said.contains("gen-1"),
+        "{said}"
+    );
+    let many: Vec<FailedAttempt> = (0..20)
+        .map(|n| FailedAttempt {
+            model: format!("model-{n}"),
+            error: ModelError::Timeout,
+            cost_usd_micros: 0,
+        })
+        .collect();
+    assert!(failed_first(&many).unwrap().chars().count() <= 512);
 }

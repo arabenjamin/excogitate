@@ -139,7 +139,7 @@
           "type": "integer"
         },
         "detail": {
-          "description": "What went wrong, when nothing answered.",
+          "description": "What went wrong: when nothing answered, why; when a model answered\nafter others failed, which failed first and why.",
           "maxLength": 512,
           "type": [
             "string",
@@ -150,6 +150,22 @@
           "description": "How many models failed before this one, or failed altogether.",
           "minimum": 0,
           "type": "integer"
+        },
+        "finish": {
+          "description": "Why the answer ended (stop, length, `tool_calls`, other), when one\ncame.",
+          "maxLength": 16,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "generation": {
+          "description": "The server's id for the call, by which a router's own record of it\n(upstream, tokens, cost) is found.",
+          "maxLength": 128,
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "input_tokens": {
           "description": "Tokens read.",
@@ -168,6 +184,14 @@
           "description": "Tokens written.",
           "minimum": 0,
           "type": "integer"
+        },
+        "reasoning_tokens": {
+          "description": "Of the tokens written, those the server says were reasoning: billed,\nand not in the answer's text.",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "tokens_estimated": {
           "description": "True if the server didn't report usage, so these are estimates.",

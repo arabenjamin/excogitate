@@ -101,6 +101,8 @@ fn read_reply<T: DeserializeOwned>(
 ) -> Result<T, String> {
     let reply = &completion.response;
     if reply.content.trim().is_empty() {
+        // The gateway fails an empty reply over to the next model, so one
+        // doesn't arrive here; kept for a client that answers some other way.
         // A reasoning model can spend the whole limit before it writes.
         return Err(if reply.finish == FinishReason::Length {
             format!(
@@ -407,14 +409,22 @@ models:
     }
 
     #[tokio::test]
-    async fn an_empty_reply_says_it_was_empty() {
-        // A reasoning model can spend its turn thinking and say nothing.
-        let (result, _) = run(vec![Ok(text("")), Ok(text("  "))]).await;
-        let StructuredError::Refused { first, repair, .. } = result.unwrap_err() else {
-            panic!();
+    async fn an_empty_reply_is_a_failed_call_not_a_reply_to_repair() {
+        // A reasoning model can spend its turn thinking and say nothing: the
+        // gateway tries the next model, and with none left it's a failure.
+        let (result, client) = run(vec![Ok(text("")), Ok(text("  "))]).await;
+        let error = result.unwrap_err();
+        let StructuredError::Gateway(GatewayError::Failed(attempts)) = &error else {
+            panic!("{error:?}");
         };
-        assert_eq!(first, "the reply was empty");
-        assert_eq!(repair, "the reply was empty");
+        assert!(
+            attempts.iter().all(|attempt| attempt
+                .error
+                .to_string()
+                .starts_with("the model's reply was empty")),
+            "{error}"
+        );
+        assert_eq!(client.called().len(), attempts.len(), "no repair call");
     }
 
     #[tokio::test]
@@ -422,10 +432,8 @@ models:
         let mut cut = text("");
         cut.finish = FinishReason::Length;
         let (result, _) = run(vec![Ok(cut.clone()), Ok(cut)]).await;
-        let StructuredError::Refused { first, .. } = result.unwrap_err() else {
-            panic!();
-        };
-        assert!(first.contains("used its whole output limit"), "{first}");
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains("its whole output limit"), "{error}");
     }
 
     #[tokio::test]

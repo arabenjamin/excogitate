@@ -1,5 +1,7 @@
 //! The HTTP side of the port.
 
+use std::fmt::Write as _;
+
 use async_trait::async_trait;
 use reqwest::StatusCode;
 use reqwest::redirect::Policy;
@@ -7,7 +9,7 @@ use schema::bounded;
 use serde_json::Value;
 
 use crate::wire;
-use crate::{ChatRequest, ChatResponse, Model};
+use crate::{ChatRequest, ChatResponse, FinishReason, Model};
 
 /// The largest reply read from a model server.
 const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
@@ -53,6 +55,46 @@ pub enum ModelError {
     /// The reply wasn't what the wire format says.
     #[error("the model server's reply is malformed: {0}")]
     BadResponse(String),
+    /// The model answered and was billed, but wrote no text and asked for
+    /// no tool (2026-12-20: three dev plans on Claude through `OpenRouter`
+    /// wrote their whole 16,384-token limit and returned nothing). Another
+    /// model is tried, as for any failure; what it says is what's needed to
+    /// ask the server about the call.
+    #[error("{}", empty_reply(*.output_tokens, *.reasoning_tokens, *.finish, .generation.as_deref()))]
+    Empty {
+        /// Tokens it was billed for writing.
+        output_tokens: u32,
+        /// Of those, the ones the server says were reasoning, if it says.
+        reasoning_tokens: Option<u32>,
+        /// Why it says the reply ended.
+        finish: FinishReason,
+        /// The server's id for the call, if it gave one.
+        generation: Option<String>,
+        /// What the call cost, in millionths of a dollar.
+        cost_usd_micros: u64,
+    },
+}
+
+/// What [`ModelError::Empty`] says.
+fn empty_reply(
+    output_tokens: u32,
+    reasoning_tokens: Option<u32>,
+    finish: FinishReason,
+    generation: Option<&str>,
+) -> String {
+    let mut said =
+        format!("the model's reply was empty: billed for {output_tokens} tokens written");
+    if let Some(reasoning) = reasoning_tokens {
+        let _ = write!(said, ", {reasoning} of them reasoning");
+    }
+    let _ = write!(said, ", ended by {}", finish.as_str());
+    if finish == FinishReason::Length {
+        said.push_str(" (its whole output limit)");
+    }
+    if let Some(id) = generation {
+        let _ = write!(said, "; the server's id for the call: {id}");
+    }
+    said
 }
 
 impl ModelError {
@@ -61,7 +103,22 @@ impl ModelError {
     /// refusal, a rate limit or a request that never got through isn't.
     #[must_use]
     pub const fn reached_the_model(&self) -> bool {
-        matches!(self, Self::Timeout | Self::TooLarge | Self::BadResponse(_))
+        matches!(
+            self,
+            Self::Timeout | Self::TooLarge | Self::BadResponse(_) | Self::Empty { .. }
+        )
+    }
+
+    /// What the server billed for the failed call, when it said: an empty
+    /// reply's usage is known, so it's charged in full, not guessed at.
+    #[must_use]
+    pub const fn billed_usd_micros(&self) -> Option<u64> {
+        match self {
+            Self::Empty {
+                cost_usd_micros, ..
+            } => Some(*cost_usd_micros),
+            _ => None,
+        }
     }
 
     /// A short name for what went wrong, for a trajectory and a metric.
@@ -75,6 +132,7 @@ impl ModelError {
             Self::Status { .. } => "refused",
             Self::Unavailable { .. } => "unavailable",
             Self::TooLarge | Self::BadResponse(_) => "bad_reply",
+            Self::Empty { .. } => "empty_reply",
         }
     }
 
@@ -94,7 +152,11 @@ impl ModelError {
             Self::Timeout | Self::Transport(_) => Some(DEFAULT_COOLING_SECS),
             Self::Status { code, .. } if *code >= 500 => Some(DEFAULT_COOLING_SECS),
             Self::Unavailable { .. } => Some(UNAVAILABLE_COOLING_SECS),
-            Self::Status { .. } | Self::TooLarge | Self::BadResponse(_) => None,
+            // An empty reply says nothing about the next call: another may
+            // answer the same request.
+            Self::Status { .. } | Self::TooLarge | Self::BadResponse(_) | Self::Empty { .. } => {
+                None
+            }
         }
     }
 }

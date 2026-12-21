@@ -45,6 +45,17 @@ context, parameters and filters), and through a router such as OpenRouter
 a 400 may be one upstream provider's. A refusal doesn't cool the model.
 When no model can take a call, the error names every model and why.
 
+**An empty reply is a failure too.** A model that answers and is billed,
+but writes no text and asks for no tool, hasn't answered: the next model is
+tried, and the empty attempt is charged what the server billed for it, not
+a guess. Its error says how many tokens it was billed for writing, how many
+of those the server says were reasoning, why it ended (`length` when it used
+its whole output limit), and the server's id for the call, by which a
+router's own record of it is found (OpenRouter's `/generation`). It doesn't
+cool the model: another call may well answer. A reasoning model can spend
+its whole limit thinking; through a router that's billed and not in the
+reply's text.
+
 ### A failing model is left alone while it cools
 
 A model that failed in a way the next call would too is left alone for a
@@ -72,9 +83,14 @@ server: a restart forgets it.
 
 The trajectory's model step lists each model a call passed over, under
 `fell_back`, with why (`rate_limited`, `timeout`, `unreachable`,
-`server_error`, `refused`, `bad_reply`, or `cooling`), and
+`server_error`, `refused`, `bad_reply`, `empty_reply`, or `cooling`), and
 `model_failures_total` counts them ([metrics](metrics.md)). A model that's
 failing all day shows there.
+
+A run's receipt has each model call's `finish` (`stop`, `length`,
+`tool_calls`, `other`), its `reasoning_tokens` when the server reports
+them, and its `generation`, the server's id for the call. When a model
+answered after others failed, its `detail` names those first, and why.
 
 Excogitate keeps this ledger in the store (`SpendLog`), so a restart can't reset
 a cap. `MemoryLedger` forgets on a restart, and is only for tests.
