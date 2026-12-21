@@ -127,7 +127,7 @@ below.
 ## MCP
 
 `POST /mcp`, one JSON-RPC message per request, answered with JSON. It offers the
-same tools as stdio: [`chat`, `http_request`, `memory`, `job_history` and `calculate`](mcp.md). It keeps no
+same tools as stdio: [`chat`, `http_request`, `memory`, `job_history`, `calculate` and `tools_list`](mcp.md). It keeps no
 session and opens no event stream, so `GET` answers 405. It speaks
 [three revisions](mcp.md#protocol-revisions). A message that isn't one
 JSON-RPC 2.0 object, or a `mcp-protocol-version` header naming a revision it

@@ -540,6 +540,47 @@ async fn a_scoped_key_goes_only_with_its_plugin() {
     );
 }
 
+/// A refusal names only where the caller itself may send more than a GET:
+/// a host whose credential is scoped to a plugin isn't offered to a model,
+/// in the refusal or the tool's description, nor to another plugin.
+#[tokio::test]
+async fn a_refusal_names_no_host_scoped_to_someone_else() {
+    let server = serve_on("127.0.0.1:0", site()).await;
+    let config = HttpConfig {
+        credentials: vec![Credential {
+            methods: vec![Method::Post],
+            callers: vec!["plugin:dev".to_owned()],
+            ..credential_for(server.address)
+        }],
+        ..loopback_config()
+    };
+    let tool = tool_with(&config);
+    let scoped = "POST to 127.0.0.1 only";
+    let model = refused(
+        &tool,
+        json!({"url": "http://127.0.0.2:1/x", "method": "POST", "body": "x"}),
+    )
+    .await;
+    assert!(model.contains("allowed: GET, HEAD"), "{model}");
+    assert!(!model.contains(scoped), "{model}");
+    let description = tool.definition().description;
+    assert!(!description.contains(scoped), "{description}");
+
+    let post = |url: String| plugin_api::HttpRequest::new("POST", url).with_body("x");
+    let media = tool
+        .request_for_plugin("media", post("http://127.0.0.2:1/x".to_owned()))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(!media.contains(scoped), "{media}");
+    let dev = tool
+        .request_for_plugin("dev", post("http://127.0.0.2:1/x".to_owned()))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(dev.contains(scoped), "{dev}");
+}
+
 #[test]
 fn a_credential_is_scoped_only_to_plugins() {
     for bad in ["dev", "plugin:", "plugin:Dev", "agent:web", "plugin:a b"] {

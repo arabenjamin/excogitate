@@ -80,7 +80,7 @@ first="$work/first"
 
 check "it boots and answers over MCP" "$first" 'map(select(.id==0))[0].result.protocolVersion != null'
 check "it has its bundled tools, a chat and no plugins" "$first" \
-  'map(select(.id==1))[0].result.tools | map(.name) | sort == ["calculate","chat","http_request","job_history","memory"]'
+  'map(select(.id==1))[0].result.tools | map(.name) | sort == ["calculate","chat","http_request","job_history","memory","tools_list"]'
 check "it fetches the page, labelled untrusted" "$first" \
   'map(select(.id==2))[0].result.structuredContent | .untrusted and (.result.body | contains("Sea otters"))'
 check "a routed chat reads the page and, as its profile may, stores what it learned" "$first" \

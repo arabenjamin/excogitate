@@ -13,6 +13,7 @@ mod clamp;
 mod http;
 mod job_history_tool;
 mod memory_tool;
+mod tools_list_tool;
 
 pub use calculate_tool::CalculateTool;
 pub use http::{
@@ -21,3 +22,4 @@ pub use http::{
 };
 pub use job_history_tool::JobHistoryTool;
 pub use memory_tool::MemoryTool;
+pub use tools_list_tool::ToolsListTool;

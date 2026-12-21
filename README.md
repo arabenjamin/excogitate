@@ -43,7 +43,7 @@ schemas, budgets, and memory. Excogitate is that harness.
   build feature.
 - **It takes no side on models.** It works with any endpoint that speaks the
   OpenAI wire format, local or cloud.
-- **It ships four tools,** `http_request`, `memory`, `job_history` and `calculate`.
+- **It ships five tools,** `http_request`, `memory`, `job_history`, `calculate` and `tools_list`.
   Everything else comes from plugins. Excogitate has opinions on how a plugin is built, and none
   on what it does.
 

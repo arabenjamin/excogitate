@@ -1,16 +1,17 @@
 # The bundled tools
 
-Four tools come with Excogitate: `memory`, so a model can keep what it learns,
+Five tools come with Excogitate: `memory`, so a model can keep what it learns,
 `http_request`, so it has something to learn from, `job_history`, so it can
-say what it has done, and `calculate`, so it doesn't do arithmetic in its
-head. Everything else comes from plugins. All four are in `crates/tools`, and
+say what it has done, `calculate`, so it doesn't do arithmetic in its
+head, and `tools_list`, so a step can see what else there is to call.
+Everything else comes from plugins. All five are in `crates/tools`, and
 they treat the model as an
 adversary: its arguments say what it wants, and Excogitate decides where data
 may go, who may see it and how far it can be trusted.
 
 Each call's real effect goes on the receipt. `memory` counts as a read for
-`search`, `recent`, `count`, `get` and `open`, `job_history` and `calculate`
-always do, and `http_request` for `GET` and `HEAD`. Anything else
+`search`, `recent`, `count`, `get` and `open`, `job_history`, `calculate`
+and `tools_list` always do, and `http_request` for `GET` and `HEAD`. Anything else
 counts against the run's write budget.
 
 ## `memory`
@@ -80,6 +81,26 @@ a result that isn't a finite number, and says why. It takes numbers
 only: it can't count a list or read a result, so each number is written
 out, from the question or a result such as a `total`. The numbers come from
 the run, so the result is trusted: nothing in it can instruct.
+
+## `tools_list`
+
+Every tool the runtime has, by name: the bundled ones, each plugin's and
+each MCP server's. For each, its `effect` (`read`, or `write` when it can
+change something; a tool whose effect depends on its arguments, such as
+`http_request`, is listed by the most it can do), the first 300
+characters of its `description` (`description_cut` says there's more), and
+the names of its input fields, `required` and `optional` (32 of each at
+most, `fields_cut` says there are more). `effect` keeps one effect,
+`prefix` keeps names that start with it (`lake_`, `dev_`), `limit` is how
+many (100 unless given, at most 200) and `offset` how many to skip; `total`
+counts every match and `has_more` says there are more. It lists the whole
+registry, not what the calling agent may call: an agent's `tools:` still
+decides that. The list is read once every tool is registered, when the
+runtime is built, and doesn't change while it runs. It names tools and
+fields, never a key or a host. A description is written by the tool's
+author, so the result is untrusted. It's what a step that chooses what to
+read (a context builder, a workflow that writes workflows) starts from,
+where before only an MCP client's `tools/list` had the list, and no step could call it.
 
 ## `http_request`
 
@@ -173,7 +194,9 @@ that reads the web can be told by a page what to fetch and where to send
 it, and it would carry the key there. Its `methods` are that plugin's
 alone too, so a model can't POST to the host at all. For one host, a
 plugin's own credential comes before one for everyone, so a host can hold
-a narrow key for everyone and a wider one for one plugin.
+a narrow key for everyone and a wider one for one plugin. A refused
+method names only where the caller itself may send more: a model, or
+another plugin, is never told about a host whose key is someone else's.
 
 **Where the key goes.** A credential names a `header` (with an optional
 `prefix`) or a `query` parameter, one of the two. A query key is added as

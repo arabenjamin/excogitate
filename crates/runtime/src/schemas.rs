@@ -2,7 +2,7 @@
 //! author can read what each tool takes and returns without the source.
 
 use serde_json::Value;
-use tools::{CalculateTool, HttpRequestTool, JobHistoryTool, MemoryTool};
+use tools::{CalculateTool, HttpRequestTool, JobHistoryTool, MemoryTool, ToolsListTool};
 
 use crate::mcp::{ChatArgs, ChatReply};
 
@@ -13,11 +13,13 @@ pub fn bundled_tool_schemas() -> Vec<(&'static str, Value, Value)> {
     let (memory_in, memory_out) = MemoryTool::schemas();
     let (jobs_in, jobs_out) = JobHistoryTool::schemas();
     let (calc_in, calc_out) = CalculateTool::schemas();
+    let (list_in, list_out) = ToolsListTool::schemas();
     vec![
         ("http_request", http_in, http_out),
         ("memory", memory_in, memory_out),
         ("job_history", jobs_in, jobs_out),
         ("calculate", calc_in, calc_out),
+        ("tools_list", list_in, list_out),
         (
             "chat",
             schema::schema_of::<ChatArgs>(),

@@ -104,7 +104,14 @@ async fn it_lists_a_chat_and_the_two_tools_in_forms_clients_accept() {
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert_eq!(
         names,
-        ["calculate", "chat", "http_request", "job_history", "memory"]
+        [
+            "calculate",
+            "chat",
+            "http_request",
+            "job_history",
+            "memory",
+            "tools_list"
+        ]
     );
     for tool in tools {
         assert_eq!(tool["inputSchema"]["type"], "object", "{}", tool["name"]);

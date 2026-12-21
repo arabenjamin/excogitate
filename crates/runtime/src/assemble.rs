@@ -15,7 +15,9 @@ use plugin_host::{
     CapabilityMeter, HostError, PluginHost, PluginSource, PluginsConfig, ProcessConfig, ServiceSpec,
 };
 use store::Store;
-use tools::{CalculateTool, HttpConfigError, HttpRequestTool, JobHistoryTool, MemoryTool};
+use tools::{
+    CalculateTool, HttpConfigError, HttpRequestTool, JobHistoryTool, MemoryTool, ToolsListTool,
+};
 use workflow::{Engine, EngineLimits};
 
 use crate::Config;
@@ -118,6 +120,8 @@ struct Bundled {
     http: Arc<HttpRequestTool>,
     memory: Memory,
     choices: SourceChoices,
+    /// `tools_list`, filled once every tool is registered.
+    tools_list: ToolsListTool,
 }
 
 /// The catalog's embedding models, as `(name, wire model, width)`.
@@ -303,7 +307,7 @@ impl Runtime {
         Ok(runtime)
     }
 
-    /// The gateway, a registry holding the three bundled tools, and the HTTP
+    /// The gateway, a registry holding the bundled tools, and the HTTP
     /// tool again, for plugins granted `http`.
     fn bundled(
         store: &Arc<dyn Store>,
@@ -336,12 +340,15 @@ impl Runtime {
         registry.register(Arc::clone(&http) as Arc<dyn Tool>)?;
         registry.register(Arc::new(JobHistoryTool::new(Arc::clone(store))))?;
         registry.register(Arc::new(CalculateTool::new()))?;
+        let tools_list = ToolsListTool::new();
+        registry.register(Arc::new(tools_list.clone()))?;
         Ok(Bundled {
             gateway,
             registry,
             http,
             memory,
             choices,
+            tools_list,
         })
     }
 
@@ -356,8 +363,11 @@ impl Runtime {
             gateway,
             registry,
             choices,
+            tools_list,
             ..
         } = parts;
+        // Plugins and MCP servers are in by now: the list is whole.
+        tools_list.fill(&registry.definitions());
         // Every path to the sink goes through this one, so every event is
         // counted.
         let metrics = Arc::new(Metrics::new());

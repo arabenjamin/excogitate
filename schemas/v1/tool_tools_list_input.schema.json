@@ -1,0 +1,56 @@
+{
+  "$defs": {
+    "Kind": {
+      "description": "An effect, as the tool names it.",
+      "enum": [
+        "read",
+        "write"
+      ],
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "What the caller asks for.",
+  "properties": {
+    "effect": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Kind"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Only tools with this effect."
+    },
+    "limit": {
+      "description": "How many, by name. The default is 100.",
+      "maximum": 200,
+      "minimum": 1,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "offset": {
+      "description": "How many matches to skip.",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "prefix": {
+      "description": "Only tools whose name starts with this.",
+      "maxLength": 64,
+      "minLength": 1,
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "title": "ToolsListArgs",
+  "type": "object"
+}

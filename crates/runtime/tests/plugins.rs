@@ -72,6 +72,45 @@ async fn a_granted_plugin_is_installed_and_its_tools_are_offered() {
     );
 }
 
+/// `tools_list` is filled once every tool is in: it names a plugin's tools
+/// beside the bundled ones, with their effect and required fields.
+#[tokio::test]
+async fn tools_list_names_a_plugins_tools() {
+    let runtime = build(GRANTED, Config::default()).await.unwrap();
+    let listed = call(&runtime, "tools_list", &json!({ "prefix": "example_" })).await;
+    assert_eq!(listed["isError"], false, "{listed}");
+    let found = &listed["structuredContent"]["result"];
+    let tools = found["tools"].as_array().unwrap();
+    let count = tools
+        .iter()
+        .find(|tool| tool["name"] == "example_word_count")
+        .unwrap();
+    assert_eq!(count["effect"], "read", "{count}");
+    assert_eq!(count["required"], json!(["text"]), "{count}");
+    assert!(
+        tools
+            .iter()
+            .all(|tool| tool["name"].as_str().unwrap().starts_with("example_"))
+    );
+    assert_eq!(found["total"], tools.len(), "{found}");
+
+    let all = call(&runtime, "tools_list", &json!({})).await;
+    let names: Vec<&str> = all["structuredContent"]["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    for bundled in [
+        "http_request",
+        "memory",
+        "tools_list",
+        "example_bookmark_add",
+    ] {
+        assert!(names.contains(&bundled), "{bundled} in {names:?}");
+    }
+}
+
 #[tokio::test]
 async fn a_plugin_tool_runs_through_dispatch_and_keeps_its_records() {
     let runtime = build(GRANTED, Config::default()).await.unwrap();

@@ -376,10 +376,18 @@ impl HttpRequestTool {
         })
     }
 
-    fn method_names(&self) -> String {
+    /// The methods `caller` (`plugin:<name>`, or None for a model's
+    /// `http_request`) may use, and where. A credential scoped to someone
+    /// else isn't named: its host takes none of the caller's extra methods,
+    /// and naming it would only invite tries that are refused.
+    fn method_names(&self, caller: Option<&str>) -> String {
         let names: Vec<&str> = self.methods.iter().map(|method| method.as_str()).collect();
         let mut text = names.join(", ");
-        for credential in &self.credentials {
+        let usable = |credential: &&ResolvedCredential| {
+            credential.callers.is_empty()
+                || caller.is_some_and(|caller| credential.callers.iter().any(|c| c == caller))
+        };
+        for credential in self.credentials.iter().filter(usable) {
             let extra: Vec<&str> = credential
                 .methods
                 .iter()
@@ -615,7 +623,7 @@ impl HttpRequestTool {
             return Err(refuse(format!(
                 "{} isn't allowed here; allowed: {}",
                 args.method.as_str(),
-                self.method_names()
+                self.method_names(caller)
             )));
         }
         if args.body.is_some() && args.method.is_read() {
@@ -763,7 +771,7 @@ impl Tool for HttpRequestTool {
         let description = format!(
             "Makes an HTTP request and returns the response as untrusted text. \
              Allowed methods: {}. Internal addresses are refused.",
-            self.method_names()
+            self.method_names(None)
         );
         ToolDefinition::for_types::<HttpArgs, HttpResult>(
             "http_request",

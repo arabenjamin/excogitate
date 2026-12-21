@@ -40,6 +40,7 @@ scope it needs. It isn't reported as an unknown tool, so the reason is clear.
 | `http_request` | [The fetch tool](tools.md), called directly. |
 | `job_history` | [What the job queue ran](tools.md#job_history), the latest first. |
 | `calculate` | [Arithmetic](tools.md#calculate), worked out exactly. |
+| `tools_list` | [Every tool there is](tools.md#tools_list), with its effect and input fields. |
 
 Every call is its own run, with its own budget and receipt, and goes through
 the same [dispatch](dispatch.md) as a model's calls. A client is no more

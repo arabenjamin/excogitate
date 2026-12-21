@@ -303,7 +303,14 @@ async fn mcp_works_over_http() {
         .collect();
     assert_eq!(
         names,
-        ["calculate", "chat", "http_request", "job_history", "memory"]
+        [
+            "calculate",
+            "chat",
+            "http_request",
+            "job_history",
+            "memory",
+            "tools_list"
+        ]
     );
 
     let call = json!({ "name": "chat", "arguments": { "message": "hi" } });

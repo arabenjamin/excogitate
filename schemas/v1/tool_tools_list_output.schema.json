@@ -1,0 +1,97 @@
+{
+  "$defs": {
+    "Kind": {
+      "description": "An effect, as the tool names it.",
+      "enum": [
+        "read",
+        "write"
+      ],
+      "type": "string"
+    },
+    "ToolRow": {
+      "additionalProperties": false,
+      "description": "One tool.",
+      "properties": {
+        "description": {
+          "description": "The start of its description.",
+          "maxLength": 300,
+          "type": "string"
+        },
+        "description_cut": {
+          "description": "True when the description goes on past what's here.",
+          "type": "boolean"
+        },
+        "effect": {
+          "$ref": "#/$defs/Kind",
+          "description": "The most it can do."
+        },
+        "fields_cut": {
+          "description": "True when it has more fields than are listed.",
+          "type": "boolean"
+        },
+        "name": {
+          "description": "Its name, as a call names it.",
+          "maxLength": 64,
+          "type": "string"
+        },
+        "optional": {
+          "description": "The input fields a call may give.",
+          "items": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "maxItems": 32,
+          "type": "array"
+        },
+        "required": {
+          "description": "The input fields a call must give.",
+          "items": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "maxItems": 32,
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "effect",
+        "description",
+        "description_cut",
+        "required",
+        "optional",
+        "fields_cut"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "What the tool found.",
+  "properties": {
+    "has_more": {
+      "description": "True when there are more matches than are listed.",
+      "type": "boolean"
+    },
+    "tools": {
+      "description": "The tools, by name.",
+      "items": {
+        "$ref": "#/$defs/ToolRow"
+      },
+      "maxItems": 200,
+      "type": "array"
+    },
+    "total": {
+      "description": "How many tools match, listed or not.",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "tools",
+    "total",
+    "has_more"
+  ],
+  "title": "ToolsListResult",
+  "type": "object"
+}
