@@ -49,6 +49,13 @@
         "string",
         "null"
       ]
+    },
+    "shapes": {
+      "description": "True to add each field's shape: the JSON it takes.",
+      "type": [
+        "boolean",
+        "null"
+      ]
     }
   },
   "title": "ToolsListArgs",

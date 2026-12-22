@@ -1,5 +1,66 @@
 {
   "$defs": {
+    "FieldShape": {
+      "additionalProperties": false,
+      "description": "What JSON one input field takes.",
+      "properties": {
+        "items": {
+          "description": "For an array, its items' types; empty when not an array or not said.",
+          "items": {
+            "$ref": "#/$defs/JsonType"
+          },
+          "maxItems": 7,
+          "type": "array"
+        },
+        "name": {
+          "description": "The field's name.",
+          "maxLength": 64,
+          "type": "string"
+        },
+        "types": {
+          "description": "Its JSON types; empty when its schema doesn't say.",
+          "items": {
+            "$ref": "#/$defs/JsonType"
+          },
+          "maxItems": 7,
+          "type": "array"
+        },
+        "values": {
+          "description": "The only values it may take, each as JSON text, when its schema lists\nthem; empty when it may take any value of its types.",
+          "items": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "maxItems": 12,
+          "type": "array"
+        },
+        "values_cut": {
+          "description": "True when it may take values not listed here: there were more, or\none was too long to list.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "types",
+        "items",
+        "values",
+        "values_cut"
+      ],
+      "type": "object"
+    },
+    "JsonType": {
+      "description": "A JSON type, as a schema names it.",
+      "enum": [
+        "string",
+        "integer",
+        "number",
+        "boolean",
+        "array",
+        "object",
+        "null"
+      ],
+      "type": "string"
+    },
     "Kind": {
       "description": "An effect, as the tool names it.",
       "enum": [
@@ -51,6 +112,17 @@
           },
           "maxItems": 32,
           "type": "array"
+        },
+        "shapes": {
+          "description": "What JSON each listed field takes, required first; only when\n`shapes` is asked for.",
+          "items": {
+            "$ref": "#/$defs/FieldShape"
+          },
+          "maxItems": 64,
+          "type": [
+            "array",
+            "null"
+          ]
         }
       },
       "required": [

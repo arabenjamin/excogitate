@@ -93,7 +93,13 @@ the names of its input fields, `required` and `optional` (32 of each at
 most, `fields_cut` says there are more). `effect` keeps one effect,
 `prefix` keeps names that start with it (`lake_`, `dev_`), `limit` is how
 many (100 unless given, at most 200) and `offset` how many to skip; `total`
-counts every match and `has_more` says there are more. It lists the whole
+counts every match and `has_more` says there are more. `shapes: true` adds,
+for each listed field (required first), what JSON it takes: `types` (its
+JSON types, empty when its schema doesn't say), `items` (an array's item
+types) and `values`, the only values it may take as JSON text when its
+schema lists them (`enum`, `const`, through `$ref`, `anyOf` and `oneOf`;
+12 at most, `values_cut` says it may take others), so a step that writes
+another tool's arguments can check them before the call. It lists the whole
 registry, not what the calling agent may call: an agent's `tools:` still
 decides that. The list is read once every tool is registered, when the
 runtime is built, and doesn't change while it runs. It names tools and

@@ -161,3 +161,46 @@ async fn the_list_is_set_once() {
         .unwrap_err();
     assert!(refused.to_string().contains("isn't ready"), "{refused}");
 }
+
+#[tokio::test]
+async fn shapes_say_what_json_each_field_takes_when_asked() {
+    let tool = ToolsListTool::new();
+    let input = json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["pattern"],
+        "properties": {
+            "pattern": {"type": "string", "maxLength": 200},
+            "limit": {"type": ["integer", "null"], "minimum": 1},
+            "status": {"anyOf": [{"$ref": "#/$defs/Status"}, {"type": "null"}]},
+            "paths": {"type": "array", "items": {"type": "string"}},
+            "mode": {"const": "fast"},
+            "many": {"enum": (0..20).collect::<Vec<u32>>()},
+            "anything": {"description": "no type said"}
+        },
+        "$defs": {"Status": {"type": "string", "enum": ["open", "done"]}}
+    });
+    assert!(tool.fill(&[definition("grep", Effect::Read, "Greps.", input)]));
+    let plain = list(&tool, json!({})).await;
+    assert!(plain["tools"][0].get("shapes").is_none(), "{plain}");
+    let found = list(&tool, json!({ "shapes": true })).await;
+    let shapes = found["tools"][0]["shapes"].as_array().unwrap();
+    let by = |name: &str| shapes.iter().find(|s| s["name"] == name).unwrap().clone();
+    assert_eq!(shapes[0]["name"], "pattern", "required first");
+    assert_eq!(
+        by("pattern"),
+        json!({"name": "pattern", "types": ["string"], "items": [], "values": [], "values_cut": false})
+    );
+    assert_eq!(by("limit")["types"], json!(["integer", "null"]));
+    assert_eq!(by("limit")["values"], json!([]));
+    assert_eq!(by("status")["types"], json!(["string", "null"]));
+    assert_eq!(
+        by("status")["values"],
+        json!(["\"open\"", "\"done\"", "null"])
+    );
+    assert_eq!(by("paths")["items"], json!(["string"]));
+    assert_eq!(by("mode")["values"], json!(["\"fast\""]));
+    assert_eq!(by("many")["values"].as_array().unwrap().len(), 12);
+    assert_eq!(by("many")["values_cut"], true);
+    assert_eq!(by("anything")["types"], json!([]));
+}
