@@ -540,6 +540,45 @@ async fn a_scoped_key_goes_only_with_its_plugin() {
     );
 }
 
+/// One plugin's two credentials for a host, a GET key and a POST key: each
+/// request carries the one for its method, whatever their order.
+#[tokio::test]
+async fn a_plugins_get_and_post_keys_for_one_host_go_by_method() {
+    let server = serve_on("127.0.0.1:0", site()).await;
+    let both = HttpConfig {
+        credentials: vec![
+            Credential {
+                prefix: "Search ".to_owned(),
+                methods: vec![Method::Get],
+                callers: vec!["plugin:dev".to_owned(), "plugin:lake".to_owned()],
+                ..credential_for(server.address)
+            },
+            Credential {
+                prefix: "Sql ".to_owned(),
+                methods: vec![Method::Post],
+                callers: vec!["plugin:dev".to_owned()],
+                ..credential_for(server.address)
+            },
+        ],
+        ..loopback_config()
+    };
+    let tool = tool_with(&both);
+    let get = tool
+        .request_for_plugin("dev", plugin_api::HttpRequest::get(server.url("/echo")))
+        .await
+        .unwrap();
+    assert!(get.body.contains("x-api-key=Search "), "{}", get.body);
+    let post = tool
+        .request_for_plugin(
+            "dev",
+            plugin_api::HttpRequest::new("POST", server.url("/echo")).with_body("x"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(post.status, 200, "{}", post.body);
+    assert!(post.body.contains("x-api-key=Sql "), "{}", post.body);
+}
+
 /// A refusal names only where the caller itself may send more than a GET:
 /// a host whose credential is scoped to a plugin isn't offered to a model,
 /// in the refusal or the tool's description, nor to another plugin.

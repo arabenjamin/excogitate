@@ -447,22 +447,38 @@ impl HttpRequestTool {
     /// The credential a request from `caller` (`plugin:<name>`, or None for
     /// a model's `http_request`) carries to the URL's host: one scoped to
     /// the caller before one for everyone, and never one scoped to someone
-    /// else.
+    /// else. Among a host's credentials for the same caller, one that names
+    /// `method` comes first, then one it needs no extra method for, then
+    /// the first: a host can hold a GET key and a POST key for one plugin
+    /// (the lake's search key and its SQL key, 2026-12-22), and the first
+    /// alone sent the POSTs with the GET key, which refused them.
     fn credential_for(
         &self,
         url: &Url,
         caller: Option<&str>,
+        method: Method,
     ) -> Result<Option<&ResolvedCredential>, ToolFailure> {
         let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
         let mine = |c: &&ResolvedCredential| {
             c.host == host && caller.is_some_and(|caller| c.callers.iter().any(|c| c == caller))
         };
         let anyone = |c: &&ResolvedCredential| c.host == host && c.callers.is_empty();
+        let rank = |c: &&ResolvedCredential| {
+            if c.methods.contains(&method) {
+                0
+            } else if self.methods.contains(&method) {
+                1
+            } else {
+                2
+            }
+        };
+        // min_by_key keeps the first of equals: the config's order.
         let Some(credential) = self
             .credentials
             .iter()
-            .find(mine)
-            .or_else(|| self.credentials.iter().find(anyone))
+            .filter(mine)
+            .min_by_key(rank)
+            .or_else(|| self.credentials.iter().filter(anyone).min_by_key(rank))
         else {
             return Ok(None);
         };
@@ -590,7 +606,7 @@ impl HttpRequestTool {
         first: Hop,
         caller: Option<&str>,
     ) -> Result<(Response, Url, u32, Option<String>), ToolFailure> {
-        let credential = self.credential_for(&first.url, caller)?;
+        let credential = self.credential_for(&first.url, caller, first.method)?;
         let mut hop = first;
         let mut redirects = 0;
         loop {
@@ -618,7 +634,7 @@ impl HttpRequestTool {
 
     async fn fetch(&self, args: HttpArgs, caller: Option<&str>) -> Result<HttpResult, ToolFailure> {
         let url = Url::parse(&args.url).map_err(|_| refuse("that isn't a valid URL"))?;
-        let credential = self.credential_for(&url, caller)?;
+        let credential = self.credential_for(&url, caller, args.method)?;
         if !self.method_allowed(args.method, credential) {
             return Err(refuse(format!(
                 "{} isn't allowed here; allowed: {}",

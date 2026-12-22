@@ -200,7 +200,11 @@ that reads the web can be told by a page what to fetch and where to send
 it, and it would carry the key there. Its `methods` are that plugin's
 alone too, so a model can't POST to the host at all. For one host, a
 plugin's own credential comes before one for everyone, so a host can hold
-a narrow key for everyone and a wider one for one plugin. A refused
+a narrow key for everyone and a wider one for one plugin. Among one
+caller's credentials for a host, the one whose `methods` name the
+request's method is carried, then one it needs no extra method for, then
+the first listed: a plugin can hold a GET key and a POST key for the same
+host (until 0.42.0 the first was carried whatever the method). A refused
 method names only where the caller itself may send more: a model, or
 another plugin, is never told about a host whose key is someone else's.
 
