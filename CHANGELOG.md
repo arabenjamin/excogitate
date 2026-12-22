@@ -3,6 +3,20 @@
 All notable changes are listed here. The file is generated from the
 Conventional Commits by [git-cliff](https://git-cliff.org) (`cliff.toml`).
 
+## [0.40.0] - 2026-12-22
+
+### Added
+
+- **tools:** `tools_list` takes `shapes: true`, and then gives each listed
+  field (required first) what JSON it takes: `types` (its JSON types,
+  empty when its schema doesn't say), `items` (an array's item types) and
+  `values`, the only values it may take as JSON text when its schema lists
+  them (`enum` and `const`, through local `$ref`, `anyOf` and `oneOf`, four
+  deep; 12 at most, `values_cut` saying it may take others). Left out, the
+  result is as before. A step that writes another tool's arguments, such
+  as a context builder, can check them before the call: in its first live
+  runs a source it chose from field names alone was refused at run time
+
 ## [0.39.0] - 2026-12-22
 
 ### Added
