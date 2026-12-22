@@ -3,6 +3,29 @@
 All notable changes are listed here. The file is generated from the
 Conventional Commits by [git-cliff](https://git-cliff.org) (`cliff.toml`).
 
+## [0.41.0] - 2026-12-22
+
+### Fixed
+
+- **dispatch:** a run out of tool calls still answers in its last round.
+  A model may ask for several tool calls in one round; those past
+  `max_tool_calls` are refused and the limit is marked hit, and from then
+  on every model call was refused too, the last round included, though it
+  offers no tools and is there for exactly this: the run ended
+  `budget_hit` with no answer (an investigator's twelve reads, no report).
+  Now a call that offers no tools isn't stopped by the tool-call limit
+  (the runtime stopping, and time, still stop it), and a run that answers
+  there ends `answered`, with `budget_hit: "tool_calls"` on its receipt
+
+- **mcp-remote:** a tool an MCP server drops no longer stops startup.
+  One it offered before and doesn't now is kept from its last listing:
+  the definitions that name it still load, its description starts
+  `UNAVAILABLE`, and every call fails saying the server no longer offers
+  it and what it does offer, without asking the server; startup says so.
+  A tool a server has never offered still stops startup. Until now one
+  renamed tool (Home Assistant's `assist_satellite__HassBroadcast`) kept
+  the whole runtime down
+
 ## [0.40.0] - 2026-12-22
 
 ### Added
