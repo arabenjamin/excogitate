@@ -36,6 +36,7 @@ pub use auth::{
 pub use cli::{Program, main};
 pub use config::{
     Config, ConfigError, HarnessConfig, OnlyWhenAsked, RetentionConfig, Route, ServerConfig,
+    SmallTalkUnless,
 };
 pub use connect::relay;
 pub use harness::{PickArgs, Picked, ReviewArgs, ReviewResult};

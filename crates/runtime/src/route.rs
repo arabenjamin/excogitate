@@ -610,7 +610,17 @@ impl Turn<'_> {
         if self.route.small_talk {
             options.push((SMALL_TALK.to_owned(), SMALL_TALK_ABOUT.to_owned()));
         }
-        let context = json!({ "turn": format!("User: {}", self.question) });
+        // A part of a split turn is chosen for with the whole turn beside
+        // it: a split can drop what the turn said once for all its parts,
+        // as "Search memory:" (2026-12-22).
+        let context = if self.question == self.asked {
+            json!({ "turn": format!("User: {}", self.question) })
+        } else {
+            json!({
+                "turn": format!("User: {}", self.question),
+                "part_of": format!("User: {}", self.asked),
+            })
+        };
         let picked = self
             .choose(
                 session,
@@ -621,9 +631,14 @@ impl Turn<'_> {
                 None,
             )
             .await?;
-        // A reply that named no profile looks nothing up, as small talk.
-        let Some(picked) = picked.filter(|picked| picked != SMALL_TALK) else {
-            return Ok(None);
+        // A reply that named no profile looks nothing up, as small talk,
+        // unless the turn asks to look something up.
+        let picked = match picked.filter(|picked| picked != SMALL_TALK) {
+            Some(picked) => picked,
+            None => match self.not_small_talk(session).await {
+                Some(otherwise) => otherwise,
+                None => return Ok(None),
+            },
         };
         let profile_name = self.stored_first(session, &picked).await;
         let Some((name, profile)) = profiles.iter().find(|(name, _)| *name == profile_name) else {
@@ -632,6 +647,32 @@ impl Turn<'_> {
             )));
         };
         Ok(Some(self.work(session, name, profile).await?))
+    }
+
+    /// The profile a turn taken for small talk goes to when, whole, it
+    /// asks to look something up (`small_talk_unless`); `None` when it
+    /// doesn't, or the route has no such rule. On 2026-12-22 "Search
+    /// memory: do we have a template for a new Rust project?" was chosen as
+    /// small talk and answered "I don't have it" with nothing searched.
+    async fn not_small_talk(&self, session: &mut Session) -> Option<String> {
+        let rule = self.route.small_talk_unless.as_ref()?;
+        let asks = RegexBuilder::new(&rule.asked)
+            .case_insensitive(true)
+            .build()
+            .is_ok_and(|pattern| pattern.is_match(self.asked));
+        if !asks {
+            return None;
+        }
+        session
+            .record_decision(Step::Rule {
+                rule: "not_small_talk".to_owned(),
+                detail: format!(
+                    "chosen as small talk, but the turn asks to look something up; went to {}",
+                    rule.otherwise
+                ),
+            })
+            .await;
+        Some(rule.otherwise.clone())
     }
 
     /// A profile taken only when the turn asks for it goes to `otherwise`

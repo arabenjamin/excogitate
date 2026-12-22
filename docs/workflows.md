@@ -318,6 +318,7 @@ front_door:
   arguments_role: arguments
   only_when_asked:
     - {profile: web, asked: '\b(web|online|latest)\b', otherwise: notes}
+  small_talk_unless: {asked: '\b(search|memory|do we have)\b', otherwise: notes}
 ```
 
 A turn goes:
@@ -325,14 +326,20 @@ A turn goes:
 0. **Split.** With `max_parts` over 1 (it's 1 unless set), a model first
    says whether the turn asks about more than one subject, and if so
    writes each as a question that stands on its own, at most `max_parts`.
-   Each part goes down the line below on its own, and the writer answers
-   the whole turn from all their results. A turn about one subject runs on
+   Each part goes down the line below on its own, its profile chosen with
+   the whole turn beside it (`part_of`), so what the turn said once for all
+   its parts ("Search memory: ...") isn't lost, and the writer answers the
+   whole turn from all their results. A turn about one subject runs on
    the owner's own words, not the model's rewording, and grounding always
    checks arguments against the owner's words, never a part's.
 1. **Profile.** A model picks one of the profiles by their `description`, or
    `small_talk` (unless `small_talk: false`), from a closed list. A reply
    that names none of them is recorded as `invalid` and the turn looks
-   nothing up.
+   nothing up. With `small_talk_unless`, a turn chosen as small talk (or
+   as none) whose words, whole, match its pattern (case ignored) goes to
+   its `otherwise` profile instead, recorded as `not_small_talk`: a turn
+   that asks to look something up is never answered "I don't have it" with
+   nothing looked up.
 2. **Stored first.** A profile in `only_when_asked` is taken only when the
    turn matches its pattern (case ignored); otherwise the turn goes to
    `otherwise`, so what's stored is read before the web.

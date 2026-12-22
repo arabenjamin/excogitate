@@ -277,6 +277,11 @@ pub struct Route {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(length(max = 8))]
     pub only_when_asked: Vec<OnlyWhenAsked>,
+    /// A turn that asks to look something up never goes to `small_talk`:
+    /// when the choice is small talk but the turn, whole, matches this
+    /// pattern, it goes to its profile instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub small_talk_unless: Option<SmallTalkUnless>,
 }
 
 impl Route {
@@ -294,6 +299,7 @@ impl Route {
             choice_role: None,
             arguments_role: None,
             only_when_asked: Vec::new(),
+            small_talk_unless: None,
         }
     }
 }
@@ -308,6 +314,20 @@ const fn max_calls_default() -> u32 {
 
 const fn max_parts_default() -> u32 {
     1
+}
+
+/// Where a turn goes that was taken for small talk but asks to look
+/// something up.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SmallTalkUnless {
+    /// What asking to look something up looks like: a pattern on the whole
+    /// turn, case ignored.
+    #[schemars(length(min = 1, max = 1000))]
+    pub asked: String,
+    /// The profile it goes to.
+    #[schemars(length(min = 1, max = 64))]
+    pub otherwise: String,
 }
 
 /// A profile taken only when the turn asks for it.

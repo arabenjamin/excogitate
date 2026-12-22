@@ -13,7 +13,7 @@ use axum::extract::State;
 use axum::routing::post;
 use events::{EventSink, MemorySink};
 use model::Catalog;
-use runtime::{Config, OnlyWhenAsked, Route, Runtime};
+use runtime::{Config, OnlyWhenAsked, Route, Runtime, SmallTalkUnless};
 use serde_json::{Value, json};
 use store_memory::MemoryStore;
 
@@ -87,6 +87,7 @@ fn route(profiles: &[&str]) -> Route {
         choice_role: None,
         arguments_role: None,
         only_when_asked: Vec::new(),
+        small_talk_unless: None,
     }
 }
 
@@ -486,6 +487,12 @@ async fn a_route_its_agents_cant_serve_is_refused_when_loaded() {
         otherwise: "notes".to_owned(),
     }];
     refused("asked", asked, &base, "only_when_asked names web").await;
+    let mut unless = route(&["notes"]);
+    unless.small_talk_unless = Some(SmallTalkUnless {
+        asked: "search".to_owned(),
+        otherwise: "web".to_owned(),
+    });
+    refused("unless", unless, &base, "small_talk_unless names web").await;
     let mut calls = route(&["notes"]);
     calls.max_calls = 9;
     refused("calls", calls, &base, "max_calls").await;
@@ -701,8 +708,13 @@ async fn a_turn_about_two_subjects_is_split_and_the_writer_answers_both() {
     );
     assert_eq!(tool_calls(&reply), ["memory", "job_history"], "{reply}");
     let seen = fixture.seen();
-    // Each part's choice sees that part, not the whole turn.
-    assert!(user_text(&seen[1]).contains("User: What do otters do?"));
+    // Each part's choice sees that part, with the whole turn beside it.
+    let first = user_text(&seen[1]);
+    assert!(first.contains("User: What do otters do?"), "{first}");
+    assert!(
+        first.contains(&format!("\"part_of\":\"User: {asked}\"")),
+        "{first}"
+    );
     assert!(user_text(&seen[4]).contains("User: What jobs ran lately?"));
     // The writer answers the owner's words, from both parts' results.
     let written = user_text(&seen[7]);
@@ -717,6 +729,49 @@ async fn a_turn_about_two_subjects_is_split_and_the_writer_answers_both() {
         rule["detail"].as_str().unwrap().starts_with("2 parts:"),
         "{rule}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_that_asks_to_look_something_up_is_never_small_talk() {
+    let mut guarded = route(&["notes"]);
+    guarded.max_calls = 1;
+    guarded.small_talk_unless = Some(SmallTalkUnless {
+        asked: r"\b(search|memory|do we have)\b".to_owned(),
+        otherwise: "notes".to_owned(),
+    });
+    let looked = fixture(
+        "not-small-talk",
+        guarded.clone(),
+        vec![
+            choice("small_talk"),
+            json_reply(&json!({ "operation": "search", "query": "rust template" })),
+            text("The Rust template is in ara/rust-template."),
+        ],
+    )
+    .await;
+    let reply = looked
+        .chat("Search memory: do we have a template for a new Rust project?")
+        .await;
+    assert_eq!(tool_calls(&reply), ["memory"], "{reply}");
+    let decisions = looked.decisions(&reply).await;
+    let rule = decisions
+        .iter()
+        .find(|step| step["rule"] == "not_small_talk")
+        .unwrap();
+    assert!(
+        rule["detail"].as_str().unwrap().contains("went to notes"),
+        "{rule}"
+    );
+
+    // A greeting is still small talk: nothing looked up.
+    let greeting = fixture(
+        "small-talk",
+        guarded,
+        vec![choice("small_talk"), text("Hello!")],
+    )
+    .await;
+    let reply = greeting.chat("Good morning!").await;
+    assert_eq!(tool_calls(&reply), Vec::<String>::new(), "{reply}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

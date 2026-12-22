@@ -160,6 +160,18 @@ fn check_route(
             .build()
             .map_err(|error| format!("only_when_asked's pattern for {}: {error}", rule.profile))?;
     }
+    if let Some(rule) = &route.small_talk_unless {
+        if !route.profiles.contains(&rule.otherwise) {
+            return Err(format!(
+                "small_talk_unless names {}, which isn't one of its profiles",
+                rule.otherwise
+            ));
+        }
+        regex::RegexBuilder::new(&rule.asked)
+            .size_limit(1 << 20)
+            .build()
+            .map_err(|error| format!("small_talk_unless's pattern: {error}"))?;
+    }
     check_role(route.choice_role.as_ref(), "choice_role", catalog)?;
     check_role(route.arguments_role.as_ref(), "arguments_role", catalog)
 }

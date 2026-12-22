@@ -580,6 +580,17 @@
           "description": "Whether a turn may be answered without looking anything up, such as\na greeting.",
           "type": "boolean"
         },
+        "small_talk_unless": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SmallTalkUnless"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A turn that asks to look something up never goes to `small_talk`:\nwhen the choice is small talk but the turn, whole, matches this\npattern, it goes to its profile instead."
+        },
         "writer": {
           "description": "The agent that writes the answer, from the results alone. It has no\ntools; its `role` picks its models.",
           "maxLength": 64,
@@ -620,6 +631,29 @@
           "type": "boolean"
         }
       },
+      "type": "object"
+    },
+    "SmallTalkUnless": {
+      "additionalProperties": false,
+      "description": "Where a turn goes that was taken for small talk but asks to look\nsomething up.",
+      "properties": {
+        "asked": {
+          "description": "What asking to look something up looks like: a pattern on the whole\nturn, case ignored.",
+          "maxLength": 1000,
+          "minLength": 1,
+          "type": "string"
+        },
+        "otherwise": {
+          "description": "The profile it goes to.",
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "asked",
+        "otherwise"
+      ],
       "type": "object"
     }
   },
