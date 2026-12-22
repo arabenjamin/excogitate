@@ -1159,3 +1159,209 @@ async fn a_tool_steps_capability_calls_are_bounded() {
         assert!(checked.is_err(), "{calls} is out of bounds");
     }
 }
+
+// Answer steps.
+
+fn summary_schema() -> Value {
+    json!({
+        "type": "object", "additionalProperties": false, "required": ["summary"],
+        "properties": { "summary": { "type": "string", "maxLength": 200 } }
+    })
+}
+
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "each call site builds its context inline, so taking it by value reads best"
+)]
+fn sum_step(context: Value) -> Value {
+    json!({
+        "type": "answer", "id": "sum", "agent": "helper",
+        "message": "Sum up {{inputs.subject}}.", "context": context,
+        "answer": { "schema": summary_schema() }
+    })
+}
+
+async fn answering(
+    script: Vec<ChaosStep>,
+    tools: Vec<Arc<Fake>>,
+    steps: Value,
+) -> (Harness, workflow::WorkflowRun) {
+    let log = Arc::new(Recorder::default());
+    let tools = if tools.is_empty() {
+        vec![read_tool("look", &log)]
+    } else {
+        tools
+    };
+    let harness = harness(script, tools, log).await;
+    define(
+        &harness,
+        steps,
+        json!({ "output": "{{steps.sum.answer.summary}}" }),
+    )
+    .await;
+    let run = harness.engine.run("flow", subject()).await.unwrap();
+    (harness, run)
+}
+
+#[tokio::test]
+async fn an_answer_step_gathers_its_sources_and_answers_to_its_schema() {
+    let (harness, run) = answering(
+        vec![ChaosStep::Text(
+            r#"Here: {"summary": "otters swim"}"#.to_owned(),
+        )],
+        Vec::new(),
+        json!([sum_step(json!([
+            { "label": "THE LOOK", "tool": "look", "arguments": { "text": "{{inputs.subject}}" } },
+            { "label": "THE SUBJECT", "text": "{{inputs.subject}}" }
+        ]))]),
+    )
+    .await;
+    assert_eq!(run.outcome, RunOutcome::Completed, "{run:?}");
+    assert_eq!(run.output, Some(json!("otters swim")));
+    assert_eq!(
+        harness.log.calls.lock().unwrap()[0].0,
+        json!({ "text": "otters" })
+    );
+    let receipt = run.steps[0].receipt.as_ref().unwrap();
+    assert_eq!(receipt.tool_calls.len(), 1, "one source, one call");
+    assert_eq!(receipt.outcome, dispatch::Outcome::Answered);
+}
+
+#[tokio::test]
+async fn a_refused_answer_is_repaired_once_then_fails() {
+    let steps = json!([sum_step(
+        json!([{ "label": "S", "text": "{{inputs.subject}}" }])
+    )]);
+    let (_, repaired) = answering(
+        vec![
+            ChaosStep::Text("no json at all".to_owned()),
+            ChaosStep::Text(r#"{"summary": "fixed"}"#.to_owned()),
+        ],
+        Vec::new(),
+        steps.clone(),
+    )
+    .await;
+    assert_eq!(repaired.output, Some(json!("fixed")), "{repaired:?}");
+    let (_, refused) = answering(
+        vec![
+            ChaosStep::Text(r#"{"wrong": 1}"#.to_owned()),
+            ChaosStep::Text("still nothing".to_owned()),
+        ],
+        Vec::new(),
+        steps,
+    )
+    .await;
+    assert_eq!(refused.outcome, RunOutcome::Failed);
+    let failure = refused.failure.unwrap();
+    assert!(
+        failure.contains("step sum: its answer was refused twice"),
+        "{failure}"
+    );
+}
+
+#[tokio::test]
+async fn a_required_source_that_fails_fails_the_step_and_others_are_said() {
+    let log = Arc::new(Recorder::default());
+    let broken = Arc::new(Fake {
+        name: "broken",
+        effect: Effect::Read,
+        reply: Err("down"),
+        cost: 0,
+        delay: Duration::ZERO,
+        log: Arc::clone(&log),
+    });
+    let tools = vec![broken, read_tool("look", &log)];
+    let (_, said) = answering(
+        vec![ChaosStep::Text(r#"{"summary": "partial"}"#.to_owned())],
+        tools.clone(),
+        json!([sum_step(json!([
+            { "label": "BROKEN", "tool": "broken" },
+            { "label": "LOOK", "tool": "look" }
+        ]))]),
+    )
+    .await;
+    assert_eq!(said.outcome, RunOutcome::Completed, "{said:?}");
+    let (_, failed) = answering(
+        vec![ChaosStep::Text(r#"{"summary": "x"}"#.to_owned())],
+        tools,
+        json!([sum_step(
+            json!([{ "label": "BROKEN", "tool": "broken", "required": true }])
+        )]),
+    )
+    .await;
+    assert_eq!(failed.outcome, RunOutcome::Failed);
+    let failure = failed.failure.unwrap();
+    assert!(
+        failure.contains("context BROKEN is required, and failed"),
+        "{failure}"
+    );
+}
+
+#[tokio::test]
+async fn a_built_source_that_writes_is_refused_and_never_called() {
+    let log = Arc::new(Recorder::default());
+    let tools = vec![
+        tool("save", Ok(json!({})), 0, &log),
+        read_tool("look", &log),
+    ];
+    let harness = harness(
+        vec![ChaosStep::Text(r#"{"summary": "read only"}"#.to_owned())],
+        tools,
+        Arc::clone(&log),
+    )
+    .await;
+    let source = json!({
+        "type": "object", "additionalProperties": false,
+        "properties": {
+            "label": { "type": "string", "maxLength": 64 },
+            "tool": { "type": "string", "maxLength": 64 },
+            "arguments": { "type": "string", "maxLength": 2000 }
+        }
+    });
+    let workflow = json!({
+        "inputs": {
+            "type": "object", "additionalProperties": false, "required": ["subject", "sources"],
+            "properties": {
+                "subject": { "type": "string", "maxLength": 100 },
+                "sources": { "type": "array", "maxItems": 20, "items": source }
+            }
+        },
+        "steps": [{
+            "type": "answer", "id": "sum", "agent": "helper",
+            "message": "Sum up {{inputs.subject}}.", "sources": "{{inputs.sources}}",
+            "answer": { "schema": summary_schema() }
+        }],
+        "output": "{{steps.sum.answer.summary}}"
+    });
+    put(
+        &harness.engine.store,
+        DefinitionKind::Workflow,
+        "built",
+        workflow,
+    )
+    .await;
+    put(
+        &harness.engine.store,
+        DefinitionKind::Agent,
+        "helper",
+        agent(),
+    )
+    .await;
+    let run = harness
+        .engine
+        .run(
+            "built",
+            json!({ "subject": "otters", "sources": [
+                { "label": "w", "tool": "save", "arguments": "{\"text\": \"x\"}" },
+                { "label": "r", "tool": "look", "arguments": "{}" },
+                { "label": "n", "tool": "nowhere" }
+            ]}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(run.outcome, RunOutcome::Completed, "{run:?}");
+    assert_eq!(log.calls.lock().unwrap().len(), 1, "only the read ran");
+    let receipt = run.steps[0].receipt.as_ref().unwrap();
+    assert_eq!(receipt.tool_calls.len(), 1);
+    assert_eq!(receipt.tool_calls[0].tool, "look");
+}

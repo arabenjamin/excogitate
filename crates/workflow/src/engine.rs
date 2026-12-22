@@ -25,7 +25,7 @@ const PURPOSE: &str = "workflow";
 /// What a Harness² probe is for.
 const PROBE_PURPOSE: &str = "harness";
 /// How much of a tool's result a later step can use, in characters.
-const STEP_RESULT_CHARS: usize = 500_000;
+pub(crate) const STEP_RESULT_CHARS: usize = 500_000;
 /// The most capability calls one tool step may allow its tool.
 const MAX_CAPABILITY_CALLS: u32 = 200;
 /// The most of its output a run keeps.
@@ -201,9 +201,9 @@ fn bounded_output(value: Value) -> (Value, bool) {
 }
 
 /// A step that failed: why, and its receipt if it got that far.
-struct StepFailure {
-    detail: String,
-    receipt: Option<Box<Receipt>>,
+pub(crate) struct StepFailure {
+    pub(crate) detail: String,
+    pub(crate) receipt: Option<Box<Receipt>>,
 }
 
 impl From<String> for StepFailure {
@@ -216,9 +216,9 @@ impl From<String> for StepFailure {
 }
 
 /// What a finished step returned, and its receipt.
-struct StepDone {
-    output: Value,
-    receipt: Receipt,
+pub(crate) struct StepDone {
+    pub(crate) output: Value,
+    pub(crate) receipt: Receipt,
 }
 
 /// What's left of a run when a step starts.
@@ -229,14 +229,14 @@ pub(crate) struct Left {
 }
 
 impl Left {
-    fn millis(self) -> u64 {
+    pub(crate) fn millis(self) -> u64 {
         u64::try_from(self.time.as_millis())
             .unwrap_or(u64::MAX)
             .max(1)
     }
 
     /// `own`, held to what's left of the run.
-    fn clip(self, own: Budget) -> Budget {
+    pub(crate) fn clip(self, own: Budget) -> Budget {
         Budget {
             max_usd_micros: own.max_usd_micros.min(self.money),
             max_duration_ms: own.max_duration_ms.min(self.millis()),
@@ -326,7 +326,7 @@ impl Engine {
         parse(found.body, name).map(Some)
     }
 
-    fn session(
+    pub(crate) fn session(
         &self,
         offered: Vec<String>,
         budget: Budget,
@@ -626,6 +626,33 @@ impl Engine {
                 };
                 self.run_agent(agent, question, left, probe).await
             }
+            Step::Answer {
+                id,
+                agent,
+                message,
+                context: written,
+                sources,
+                context_chars,
+                answer,
+                ..
+            } => {
+                let asked = render_text(message, context).map_err(|error| error.to_string())?;
+                let gathered = crate::answer::gather(written, sources.as_deref(), context)?;
+                let chars = context_chars.unwrap_or(crate::DEFAULT_CONTEXT_CHARS);
+                self.run_answer(
+                    crate::answer::Asked {
+                        step: id,
+                        agent,
+                        message: asked,
+                        sources: gathered,
+                        chars: usize::try_from(chars).unwrap_or(usize::MAX),
+                        schema: &answer.schema,
+                    },
+                    left,
+                    probe,
+                )
+                .await
+            }
         }
     }
 
@@ -750,7 +777,7 @@ impl Engine {
         harness_id(&parts)
     }
 
-    fn output_tokens(&self, agent: &Agent) -> u32 {
+    pub(crate) fn output_tokens(&self, agent: &Agent) -> u32 {
         agent
             .max_output_tokens
             .unwrap_or(self.limits.agent_output_tokens)

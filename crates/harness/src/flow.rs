@@ -130,6 +130,16 @@ pub fn apply_edits(
                     *context = Some(text.clone());
                 }
             }
+            Step::Answer { message, .. } => {
+                if edit.arguments.is_some() || edit.context.is_some() {
+                    return Err(format!(
+                        "step {id} is an answer step; only its message can change, never what it gathers"
+                    ));
+                }
+                if let Some(text) = &edit.message {
+                    text.clone_into(message);
+                }
+            }
             Step::Tool {
                 tool, arguments, ..
             } => {
@@ -161,6 +171,12 @@ fn texts(workflow: &Workflow) -> Vec<String> {
             Step::Agent {
                 message, context, ..
             } => format!("{message}\n{}", context.as_deref().unwrap_or("")),
+            Step::Answer {
+                message, context, ..
+            } => format!(
+                "{message}\n{}",
+                serde_json::to_string(context).unwrap_or_default()
+            ),
             Step::Tool { arguments, .. } => arguments.to_string(),
         })
         .collect()
@@ -282,13 +298,23 @@ impl Candidate {
 fn used(workflow: &Workflow, reads: &BTreeSet<String>) -> Vec<String> {
     let mut used: Vec<String> = Vec::new();
     for step in &workflow.steps {
-        let name = match step {
-            Step::Tool { tool, .. } if reads.contains(tool) => format!("{tool} (reads)"),
-            Step::Tool { tool, .. } => format!("{tool} (writes)"),
-            Step::Agent { agent, .. } => format!("agent {agent}"),
+        let names = match step {
+            Step::Tool { tool, .. } if reads.contains(tool) => vec![format!("{tool} (reads)")],
+            Step::Tool { tool, .. } => vec![format!("{tool} (writes)")],
+            Step::Agent { agent, .. } => vec![format!("agent {agent}")],
+            Step::Answer { agent, context, .. } => std::iter::once(format!("agent {agent}"))
+                .chain(
+                    context
+                        .iter()
+                        .filter_map(|source| source.tool.as_ref())
+                        .map(|tool| format!("{tool} (reads)")),
+                )
+                .collect(),
         };
-        if !used.contains(&name) {
-            used.push(name);
+        for name in names {
+            if !used.contains(&name) {
+                used.push(name);
+            }
         }
     }
     used

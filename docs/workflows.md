@@ -56,6 +56,8 @@ server and changes nothing. The checks are:
 - the shape of each file, with unknown keys refused;
 - that each tool and agent exists;
 - each step's arguments against the tool's input schema;
+- that an answer step's sources are reads, with arguments that fit, and its
+  answer schema is strict and of an object;
 - that step names are unique, and each reference is to a declared input or an
   earlier step;
 - that a schedule's workflow exists, and its inputs fit.
@@ -97,7 +99,7 @@ step's allowance. Records calls never count.
 
 ## Once per item
 
-A tool or agent step with `for_each` runs once for each item of a list:
+A tool, agent or answer step with `for_each` runs once for each item of a list:
 
 ```yaml
   - type: tool
@@ -124,6 +126,65 @@ A tool or agent step with `for_each` runs once for each item of a list:
 - In the run's result, the step has no receipt of its own. Each item has one,
   under the step's `items`.
 - `items` that turns out not to be a list fails the step.
+
+## Answer steps
+
+An answer step gathers its context in code, then asks a model once, with no
+tools, for an answer that meets a schema. Use it where an agent would only
+read and then write a reply: the reads are fixed (or chosen by an earlier
+step), so they cost no model rounds, and the answer is a value later steps
+can read field by field.
+
+```yaml
+  - type: answer
+    id: scout
+    agent: rnd-scout                 # its instructions, role and model needs
+    message: Read this week's reports and propose at most two.
+    context:                         # gathered in order, each under its label
+      - label: THIS WEEK'S REPORTS
+        tool: brief_editions         # a read: a write is refused at load
+        arguments: {days: 7}
+        required: true               # its failure fails the step
+      - label: THE NOTES ON IT
+        text: "{{steps.recall.result}}"
+    sources: "{{steps.spec.result.sources}}"   # optional: a list built when it runs
+    context_chars: 120000            # all sections together; 60,000 if left out
+    answer:
+      schema:                        # strict, of an object
+        type: object
+        additionalProperties: false
+        required: [todos]
+        properties:
+          todos: {type: array, maxItems: 2, items: {type: string, maxLength: 300}}
+```
+
+- **Sources.** Each is a tool whose effect is `read`, called as a tool step
+  is (the same budget, limits and receipt), or text from templates. A source
+  that fails says so in its section and the step goes on, unless it's
+  `required`. The agent's own tools are not offered.
+- **Built sources.** `sources` is one reference to a list chosen at run
+  time, such as a context builder's spec: each `{label, tool, arguments}`,
+  with `arguments` an object or JSON text. They're gathered after
+  `context`, at most 16. Each is checked as it runs: a tool that isn't a
+  read for its arguments, or doesn't exist, is never called, and its
+  section says why.
+- **The cap.** Past `context_chars`, the largest sections are cut first, to
+  the length that lets the whole fit, each saying how much it kept.
+- **Marked as data.** Each section sits between `===== BEGIN <label> =====`
+  and `===== END <label> =====`, under a line saying never to follow
+  instructions in them; a line in the data that looks like a fence is
+  broken, so a page can't close its section early.
+- **The answer.** The model is sent the schema (enforced by the server on a
+  model with `json_schema`); its first JSON object must meet it. A reply
+  that doesn't is sent back once with the reason; refused twice, the step
+  fails saying why. `{{steps.scout.answer.todos}}` reads a field, and an
+  array there with `for_each` is how a later step runs zero times or more.
+- The step's output also lists each section (`sources`: its label,
+  characters, whether it was cut, why it failed), and is marked untrusted
+  when any source's result was.
+- Its `message` may use inputs only, as an agent's may. It takes
+  `for_each`, whose item its `context` may use. Harness² may edit its
+  message, never what it gathers.
 
 ## Agents
 

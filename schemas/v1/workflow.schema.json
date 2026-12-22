@@ -1,5 +1,62 @@
 {
   "$defs": {
+    "AnswerShape": {
+      "additionalProperties": false,
+      "description": "What an answer step answers with.",
+      "properties": {
+        "schema": {
+          "description": "The answer's JSON Schema: an object, strict.",
+          "x-extension": "a strict JSON Schema of an object"
+        }
+      },
+      "required": [
+        "schema"
+      ],
+      "type": "object"
+    },
+    "ContextSource": {
+      "additionalProperties": false,
+      "description": "One source of an answer step's context, under its label: a read tool's\nresult, or text from templates (an earlier step's output, the inputs).",
+      "properties": {
+        "arguments": {
+          "description": "The tool's arguments. Strings may hold references.",
+          "x-extension": "checked against the tool's input schema"
+        },
+        "label": {
+          "description": "What the section is headed, unique in the step.",
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9 _'-]*$",
+          "type": "string"
+        },
+        "required": {
+          "description": "Whether the step fails if this source does. If not, its section says\nit failed and the step goes on.",
+          "type": "boolean"
+        },
+        "text": {
+          "description": "Text, which may hold references. Give this or `tool`.",
+          "maxLength": 4096,
+          "minLength": 1,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tool": {
+          "description": "A tool whose effect is `read`. Give this or `text`.",
+          "maxLength": 64,
+          "minLength": 1,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "type": "object"
+    },
     "ForEach": {
       "additionalProperties": false,
       "description": "Runs a step once per item of a list, one after another, out of the\nstep's money and time. Each run sees its item as `{{item}}`.",
@@ -137,6 +194,84 @@
             "id",
             "agent",
             "message"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Gathers its context in code, then asks a model once, with no tools,\nfor an answer that meets a schema: one repair if it doesn't.",
+          "properties": {
+            "agent": {
+              "description": "The agent whose instructions, role and model needs it runs with.\nIts tools are not offered: the context is gathered for it.",
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            "answer": {
+              "$ref": "#/$defs/AnswerShape",
+              "description": "What it answers with."
+            },
+            "context": {
+              "description": "The sources, gathered in order, each under its label.",
+              "items": {
+                "$ref": "#/$defs/ContextSource"
+              },
+              "maxItems": 16,
+              "type": "array"
+            },
+            "context_chars": {
+              "description": "The most characters of context, all sources together: past it,\nthe largest are cut first, each saying so. 60,000 if left out.",
+              "maximum": 400000,
+              "minimum": 1000,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "for_each": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ForEach"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Asks once per item, which `context` may use, as `{{item}}`."
+            },
+            "id": {
+              "description": "Its name, which later steps refer to.",
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_]*$",
+              "type": "string"
+            },
+            "message": {
+              "description": "What to ask. It may refer to `inputs`, but not to steps: what\nearlier steps found goes in `context`.",
+              "maxLength": 16000,
+              "minLength": 1,
+              "type": "string"
+            },
+            "sources": {
+              "description": "One reference to a list of sources chosen when it runs, such as\na context builder's spec: each `{label, tool, arguments}`, its\narguments an object or JSON text. Gathered after `context`, each\nchecked as it runs: a tool that isn't a read is refused in its\nsection.",
+              "maxLength": 256,
+              "minLength": 5,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "answer",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "agent",
+            "message",
+            "answer"
           ],
           "type": "object"
         }

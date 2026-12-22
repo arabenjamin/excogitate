@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use dispatch::{Budget, Guardrail, check_guardrails};
 use model::Capability;
-use plugin_api::ToolDefinition;
+use plugin_api::{Effect, ToolDefinition};
 use schema::{Validator, bounded, check_strict};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -97,6 +97,53 @@ pub struct ForEach {
     pub continue_on_failure: bool,
 }
 
+/// The most sources an answer step may list in `context`.
+pub const MAX_CONTEXT_SOURCES: usize = 16;
+/// The context an answer step gets, in characters, when it doesn't say.
+pub const DEFAULT_CONTEXT_CHARS: u32 = 60_000;
+/// The least `context_chars` may be.
+pub const MIN_CONTEXT_CHARS: u32 = 1_000;
+/// The most `context_chars` may be.
+pub const MAX_CONTEXT_CHARS: u32 = 400_000;
+
+/// One source of an answer step's context, under its label: a read tool's
+/// result, or text from templates (an earlier step's output, the inputs).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ContextSource {
+    /// What the section is headed, unique in the step.
+    #[schemars(
+        length(min = 1, max = 64),
+        regex(pattern = r"^[A-Za-z0-9][A-Za-z0-9 _'-]*$")
+    )]
+    pub label: String,
+    /// A tool whose effect is `read`. Give this or `text`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1, max = 64))]
+    pub tool: Option<String>,
+    /// The tool's arguments. Strings may hold references.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-extension" = "checked against the tool's input schema"))]
+    pub arguments: Option<Value>,
+    /// Text, which may hold references. Give this or `tool`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1, max = 4096))]
+    pub text: Option<String>,
+    /// Whether the step fails if this source does. If not, its section says
+    /// it failed and the step goes on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub required: bool,
+}
+
+/// What an answer step answers with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AnswerShape {
+    /// The answer's JSON Schema: an object, strict.
+    #[schemars(extend("x-extension" = "a strict JSON Schema of an object"))]
+    pub schema: Value,
+}
+
 /// One step of a workflow.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -142,6 +189,43 @@ pub enum Step {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         for_each: Option<ForEach>,
     },
+    /// Gathers its context in code, then asks a model once, with no tools,
+    /// for an answer that meets a schema: one repair if it doesn't.
+    Answer {
+        /// Its name, which later steps refer to.
+        #[schemars(length(min = 1, max = 64), regex(pattern = r"^[a-z][a-z0-9_]*$"))]
+        id: String,
+        /// The agent whose instructions, role and model needs it runs with.
+        /// Its tools are not offered: the context is gathered for it.
+        #[schemars(length(min = 1, max = 64))]
+        agent: String,
+        /// What to ask. It may refer to `inputs`, but not to steps: what
+        /// earlier steps found goes in `context`.
+        #[schemars(length(min = 1, max = 16_000))]
+        message: String,
+        /// The sources, gathered in order, each under its label.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[schemars(length(max = 16))]
+        context: Vec<ContextSource>,
+        /// One reference to a list of sources chosen when it runs, such as
+        /// a context builder's spec: each `{label, tool, arguments}`, its
+        /// arguments an object or JSON text. Gathered after `context`, each
+        /// checked as it runs: a tool that isn't a read is refused in its
+        /// section.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(length(min = 5, max = 256))]
+        sources: Option<String>,
+        /// The most characters of context, all sources together: past it,
+        /// the largest are cut first, each saying so. 60,000 if left out.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(range(min = 1000, max = 400_000))]
+        context_chars: Option<u32>,
+        /// What it answers with.
+        answer: AnswerShape,
+        /// Asks once per item, which `context` may use, as `{{item}}`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        for_each: Option<ForEach>,
+    },
 }
 
 impl Step {
@@ -149,7 +233,7 @@ impl Step {
     #[must_use]
     pub fn id(&self) -> &str {
         match self {
-            Self::Tool { id, .. } | Self::Agent { id, .. } => id,
+            Self::Tool { id, .. } | Self::Agent { id, .. } | Self::Answer { id, .. } => id,
         }
     }
 
@@ -157,17 +241,19 @@ impl Step {
     #[must_use]
     pub const fn for_each(&self) -> Option<&ForEach> {
         match self {
-            Self::Tool { for_each, .. } | Self::Agent { for_each, .. } => for_each.as_ref(),
+            Self::Tool { for_each, .. }
+            | Self::Agent { for_each, .. }
+            | Self::Answer { for_each, .. } => for_each.as_ref(),
         }
     }
 
     /// The field of its output that later steps read: `result` for a tool,
-    /// `answer` for an agent.
+    /// `answer` for an agent or an answer step.
     #[must_use]
     pub const fn output_field(&self) -> &'static str {
         match self {
             Self::Tool { .. } => "result",
-            Self::Agent { .. } => "answer",
+            Self::Agent { .. } | Self::Answer { .. } => "answer",
         }
     }
 }
@@ -337,17 +423,110 @@ fn check_items(each: &ForEach, scope: &Scope<'_>) -> Result<(), String> {
     if !(1..=MAX_ITEMS).contains(&each.max_items) {
         return Err(format!("for_each.max_items must be 1 to {MAX_ITEMS}"));
     }
-    let items = each.items.as_str();
-    let found = references(items).map_err(|error| error.to_string())?;
+    check_list_reference("for_each.items", &each.items, scope)
+}
+
+/// `text`, named `what`, must be one reference to a list and nothing else.
+fn check_list_reference(what: &str, text: &str, scope: &Scope<'_>) -> Result<(), String> {
+    let found = references(text).map_err(|error| error.to_string())?;
     let [path] = found.as_slice() else {
-        return Err("for_each.items must be one reference to a list".to_owned());
+        return Err(format!("{what} must be one reference to a list"));
     };
-    if items.trim() != format!("{{{{{path}}}}}") {
-        return Err("for_each.items must be one reference to a list, and nothing else".to_owned());
+    if text.trim() != format!("{{{{{path}}}}}") {
+        return Err(format!(
+            "{what} must be one reference to a list, and nothing else"
+        ));
     }
     scope
         .check_reference(path)
-        .map_err(|problem| format!("for_each.items: {problem}"))
+        .map_err(|problem| format!("{what}: {problem}"))
+}
+
+/// An agent's or answer step's message: its agent exists, and it uses
+/// inputs only, never a step's output or the item.
+fn check_message(
+    agent: &str,
+    message: &str,
+    scope: &Scope<'_>,
+    agents: &BTreeSet<String>,
+) -> Result<(), String> {
+    if !agents.contains(agent) {
+        return Err(format!("there is no agent {agent}"));
+    }
+    scope.check_text(message)?;
+    let used = references(message).map_err(|error| error.to_string())?;
+    if used.iter().any(|path| path.starts_with("steps.")) {
+        return Err("a message can't use a step's output: put that in context".to_owned());
+    }
+    if used
+        .iter()
+        .any(|path| *path == "item" || path.starts_with("item."))
+    {
+        return Err("a message can't use the item: put that in context".to_owned());
+    }
+    Ok(())
+}
+
+/// An answer step's written sources: labels unique, each a read tool with
+/// arguments that fit it, or text.
+fn check_context(
+    sources: &[ContextSource],
+    scope: &Scope<'_>,
+    tools: &BTreeMap<String, ToolDefinition>,
+) -> Result<(), String> {
+    if sources.len() > MAX_CONTEXT_SOURCES {
+        return Err(format!(
+            "its context lists {} sources, over {MAX_CONTEXT_SOURCES}",
+            sources.len()
+        ));
+    }
+    let mut labels = BTreeSet::new();
+    for source in sources {
+        let label = source.label.as_str();
+        if !labels.insert(label) {
+            return Err(format!("two context sources are labelled {label}"));
+        }
+        let at = |problem: String| format!("context {label}: {problem}");
+        match (&source.tool, &source.text) {
+            (Some(tool), None) => {
+                let definition = tools
+                    .get(tool)
+                    .ok_or_else(|| at(format!("there is no tool {tool}")))?;
+                if definition.effect != Effect::Read {
+                    return Err(at(format!(
+                        "{tool} writes; only a tool whose effect is read may be a source"
+                    )));
+                }
+                let arguments = source
+                    .arguments
+                    .clone()
+                    .unwrap_or_else(|| Value::Object(serde_json::Map::new()));
+                scope.check_value(&arguments).map_err(at)?;
+                check_arguments(definition, &arguments).map_err(at)?;
+            }
+            (None, Some(text)) => {
+                if source.arguments.is_some() {
+                    return Err(at("text takes no arguments".to_owned()));
+                }
+                scope.check_text(text).map_err(at)?;
+            }
+            _ => return Err(at("give a tool or text, one of them".to_owned())),
+        }
+    }
+    Ok(())
+}
+
+/// An answer's schema: strict, usable, and of an object.
+fn check_answer_schema(schema: &Value) -> Result<(), String> {
+    if schema.get("type").and_then(Value::as_str) != Some("object") {
+        return Err("its answer schema must be of an object".to_owned());
+    }
+    if let Some(violation) = check_strict(schema).first() {
+        return Err(format!("its answer schema isn't strict: {violation}"));
+    }
+    Validator::from_schema(schema)
+        .map(|_| ())
+        .map_err(|error| bounded(&format!("its answer schema: {error}")))
 }
 
 fn check_step(
@@ -372,27 +551,36 @@ fn check_step(
             context,
             ..
         } => {
-            if !agents.contains(agent) {
-                return Err(format!("there is no agent {agent}"));
-            }
-            scope.check_text(message)?;
-            let from_a_step = references(message)
-                .map_err(|error| error.to_string())?
-                .into_iter()
-                .any(|path| path.starts_with("steps."));
-            if from_a_step {
-                return Err("a message can't use a step's output: put that in context".to_owned());
-            }
-            let uses_item = references(message)
-                .map_err(|error| error.to_string())?
-                .into_iter()
-                .any(|path| path == "item" || path.starts_with("item."));
-            if uses_item {
-                return Err("a message can't use the item: put that in context".to_owned());
-            }
+            check_message(agent, message, scope, agents)?;
             context
                 .as_ref()
                 .map_or(Ok(()), |text| scope.check_text(text))
+        }
+        Step::Answer {
+            agent,
+            message,
+            context,
+            sources,
+            context_chars,
+            answer,
+            ..
+        } => {
+            check_message(agent, message, scope, agents)?;
+            check_context(context, scope, tools)?;
+            if let Some(list) = sources {
+                check_list_reference("sources", list, scope)?;
+            }
+            if let Some(chars) = context_chars
+                && !(MIN_CONTEXT_CHARS..=MAX_CONTEXT_CHARS).contains(chars)
+            {
+                return Err(format!(
+                    "context_chars must be {MIN_CONTEXT_CHARS} to {MAX_CONTEXT_CHARS}"
+                ));
+            }
+            if context.is_empty() && sources.is_none() {
+                return Err("an answer step needs context or sources: an answer from nothing is an agent step".to_owned());
+            }
+            check_answer_schema(&answer.schema)
         }
     }
 }

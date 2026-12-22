@@ -8,6 +8,7 @@
 
 #![deny(clippy::string_slice, clippy::indexing_slicing)]
 
+mod answer;
 mod definition;
 mod engine;
 mod instructions;
@@ -16,8 +17,9 @@ mod skill;
 mod template;
 
 pub use definition::{
-    Agent, AgentMemory, ForEach, MAX_ITEMS, Step, Workflow, check_agent, check_agent_sources,
-    check_workflow,
+    Agent, AgentMemory, AnswerShape, ContextSource, DEFAULT_CONTEXT_CHARS, ForEach,
+    MAX_CONTEXT_CHARS, MAX_CONTEXT_SOURCES, MAX_ITEMS, MIN_CONTEXT_CHARS, Step, Workflow,
+    check_agent, check_agent_sources, check_workflow,
 };
 pub use engine::{
     Engine, EngineLimits, RunOutcome, StepReport, StepStatus, WorkflowError, WorkflowRun,

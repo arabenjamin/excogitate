@@ -303,3 +303,113 @@ fn the_number_of_items_is_bounded() {
             .is_err()
     );
 }
+
+// Answer steps.
+
+fn post() -> ToolDefinition {
+    ToolDefinition::new(
+        "post".to_owned(),
+        "posts".to_owned(),
+        json!({ "type": "object", "additionalProperties": false, "properties": {} }),
+        json!({ "type": "object", "additionalProperties": false }),
+        Effect::Write,
+    )
+}
+
+fn answer_schema() -> Value {
+    json!({
+        "type": "object", "additionalProperties": false, "required": ["summary"],
+        "properties": { "summary": { "type": "string", "maxLength": 2000 } }
+    })
+}
+
+fn answer_step(context: Value) -> Value {
+    json!({
+        "type": "answer", "id": "sum", "agent": "helper",
+        "message": "Sum up {{inputs.url}}", "context": context,
+        "answer": { "schema": answer_schema() }
+    })
+}
+
+#[test]
+fn a_sound_answer_step_passes_and_later_steps_read_its_answer() {
+    let steps = json!([
+        fetch("first"),
+        answer_step(json!([
+            { "label": "THE PAGE", "tool": "fetch", "arguments": { "url": "{{inputs.url}}" } },
+            { "label": "WHAT CAME FIRST", "text": "{{steps.first.result.body}}", "required": true }
+        ])),
+        { "type": "tool", "id": "again", "tool": "fetch",
+          "arguments": { "url": "{{steps.sum.answer.summary}}" } }
+    ]);
+    check_workflow(&workflow(steps), &tools(), &agents()).unwrap();
+}
+
+#[test]
+fn an_answer_steps_sources_are_reads_with_arguments_that_fit() {
+    let mut with_post = tools();
+    with_post.insert("post".to_owned(), post());
+    let steps = json!([answer_step(json!([{ "label": "X", "tool": "post" }]))]);
+    let found = check_workflow(&workflow(steps), &with_post, &agents()).unwrap_err();
+    assert!(found.contains("context X: post writes"), "{found}");
+    assert_refused(
+        json!([answer_step(
+            json!([{ "label": "X", "tool": "fetch", "arguments": { "limit": 3 } }])
+        )]),
+        "context X: its arguments for fetch",
+    );
+    assert_refused(
+        json!([answer_step(json!([{ "label": "X", "tool": "nope" }]))]),
+        "context X: there is no tool nope",
+    );
+    assert_refused(
+        json!([answer_step(
+            json!([{ "label": "X", "text": "a", "tool": "fetch" }])
+        )]),
+        "give a tool or text",
+    );
+    assert_refused(
+        json!([answer_step(
+            json!([{ "label": "X", "text": "a" }, { "label": "X", "text": "b" }])
+        )]),
+        "two context sources are labelled X",
+    );
+    assert_refused(
+        json!([answer_step(
+            json!([{ "label": "X", "text": "{{steps.later.result}}" }])
+        )]),
+        "context X: steps.later.result refers to a step that hasn't run yet",
+    );
+}
+
+#[test]
+fn an_answer_step_needs_context_and_a_strict_object_schema() {
+    assert_refused(json!([answer_step(json!([]))]), "needs context or sources");
+    let mut loose = answer_step(json!([{ "label": "X", "text": "a" }]));
+    loose["answer"]["schema"] = json!({ "type": "object" });
+    assert_refused(json!([loose]), "its answer schema isn't strict");
+    let mut list = answer_step(json!([{ "label": "X", "text": "a" }]));
+    list["answer"]["schema"] =
+        json!({ "type": "array", "maxItems": 3, "items": { "type": "integer" } });
+    assert_refused(json!([list]), "must be of an object");
+    let mut message = answer_step(json!([{ "label": "X", "text": "a" }]));
+    message["message"] = json!("{{steps.first.result}}");
+    assert_refused(json!([fetch("first"), message]), "put that in context");
+}
+
+#[test]
+fn built_sources_are_one_reference_to_an_earlier_list() {
+    let mut built = answer_step(json!([]));
+    built["sources"] = json!("{{steps.first.result.sources}}");
+    check_workflow(
+        &workflow(json!([fetch("first"), built.clone()])),
+        &tools(),
+        &agents(),
+    )
+    .unwrap();
+    built["sources"] = json!("these: {{steps.first.result.sources}}");
+    assert_refused(
+        json!([fetch("first"), built]),
+        "sources must be one reference to a list",
+    );
+}
