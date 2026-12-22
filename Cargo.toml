@@ -52,6 +52,15 @@ expect_used = "deny"
 # Crates that parse model output or fetched content also deny
 # `string_slice` and `indexing_slicing` in their own [lints] (plan § Principles 1).
 
+# Debug info is most of a debug build, and filled the disks they're made on. A
+# backtrace still names our files and lines; for a debugger,
+# CARGO_PROFILE_DEV_DEBUG=full.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
