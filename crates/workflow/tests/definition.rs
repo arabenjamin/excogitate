@@ -346,6 +346,33 @@ fn a_sound_answer_step_passes_and_later_steps_read_its_answer() {
 }
 
 #[test]
+fn a_later_step_reads_what_an_answer_step_gathered_under_sources() {
+    let gathered = |reference: &str| {
+        json!([
+            fetch("first"),
+            answer_step(json!([{ "label": "X", "text": "a" }])),
+            { "type": "tool", "id": "score", "tool": "fetch",
+              "arguments": { "url": reference } }
+        ])
+    };
+    check_workflow(
+        &workflow(gathered("{{steps.sum.sources}}")),
+        &tools(),
+        &agents(),
+    )
+    .unwrap();
+    assert_refused(
+        gathered("{{steps.sum.result}}"),
+        "steps.sum.result: that step's output is under .answer, and what it gathered under .sources",
+    );
+    // A tool step has no sources.
+    assert_refused(
+        gathered("{{steps.first.sources}}"),
+        "steps.first.sources: that step's output is under .result",
+    );
+}
+
+#[test]
 fn an_answer_steps_sources_are_reads_with_arguments_that_fit() {
     let mut with_post = tools();
     with_post.insert("post".to_owned(), post());

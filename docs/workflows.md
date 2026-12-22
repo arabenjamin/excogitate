@@ -181,7 +181,9 @@ can read field by field.
   array there with `for_each` is how a later step runs zero times or more.
 - The step's output also lists each section (`sources`: its label,
   characters, whether it was cut, why it failed), and is marked untrusted
-  when any source's result was.
+  when any source's result was. A later step reads that list as
+  `{{steps.<id>.sources}}` (since 0.42.0), so it can score what was
+  gathered against what the answer used.
 - Its `message` may use inputs only, as an agent's may. It takes
   `for_each`, whose item its `context` may use. Harness² may edit its
   message, never what it gathers.

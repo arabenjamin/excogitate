@@ -359,8 +359,21 @@ impl Scope<'_> {
             return Err(format!("{path} refers to a step that hasn't run yet"));
         };
         let allowed = step.output_field();
-        if field == Some(allowed) || (step.for_each().is_some() && field == Some("fan_out")) {
+        // An answer step's report of what it gathered, source by source
+        // (label, characters, cut, failed): what a step that scores its
+        // context reads.
+        let gathered = matches!(step, Step::Answer { .. })
+            && step.for_each().is_none()
+            && field == Some("sources");
+        if field == Some(allowed)
+            || gathered
+            || (step.for_each().is_some() && field == Some("fan_out"))
+        {
             Ok(())
+        } else if matches!(step, Step::Answer { .. }) && step.for_each().is_none() {
+            Err(format!(
+                "{path}: that step's output is under .{allowed}, and what it gathered under .sources"
+            ))
         } else {
             Err(format!("{path}: that step's output is under .{allowed}"))
         }
