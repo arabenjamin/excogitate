@@ -2,6 +2,8 @@
 [default.extend-words]
 # Proper names and terms used on purpose.
 excogitate = "excogitate"
+# Home Assistant's own prefix, as in its tool HassTurnOn.
+Hass = "Hass"
 
 [files]
 extend-exclude = ["LICENSE-APACHE", "LICENSE-MIT", "Cargo.lock"]
