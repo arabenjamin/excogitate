@@ -51,6 +51,12 @@ ends. It routes only to models that can use tools when the run has any.
   couldn't check. The note is on the trajectory. A reply with only calls
   in it ends as `budget_hit`, as before. A run offered no tools never
   needs one.
+- **A round can pass the tool-call limit.** A model may ask for several
+  calls at once; those past the limit are refused, and the limit is
+  marked hit. The last round is still asked, since it offers no tools, and
+  a run that answers there ends `answered`, with `budget_hit:
+  "tool_calls"` on its receipt to say it ran out. (Until 0.41.0 it ended
+  `budget_hit` with no answer: an investigator's twelve reads, no report.)
 - **Hitting a budget** otherwise ends the run at once, with no answer and
   `stopped_because` saying which limit it was.
 

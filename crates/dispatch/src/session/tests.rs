@@ -1200,6 +1200,45 @@ async fn a_model_that_never_stops_answers_in_its_last_round() {
 }
 
 #[tokio::test]
+async fn a_round_that_passes_the_tool_call_limit_still_answers_in_the_last_round() {
+    // Six calls in one round against a limit of four: two are refused for
+    // the budget, and the last round, offering no tools, is still asked.
+    let many = ChatResponse {
+        content: "reading all of them".to_owned(),
+        tool_calls: (0..6)
+            .map(|i| ToolCall {
+                id: format!("c{i}"),
+                name: "reader".to_owned(),
+                arguments: GOOD_ARGS.to_owned(),
+            })
+            .collect(),
+        finish: FinishReason::ToolCalls,
+        usage: USED,
+        generation: None,
+    };
+    let client = Scripted::new(vec![
+        many,
+        says("the report, from four reads", FinishReason::Stop),
+    ]);
+    let reader = Fixture::new("reader", Effect::Read, Behavior::Good);
+    let mut room = budget();
+    room.max_rounds = 10;
+    let result = converse_with(FREE, Arc::clone(&client), &[reader], &["reader"], room).await;
+    assert_eq!(
+        result.answer.as_deref(),
+        Some("the report, from four reads")
+    );
+    assert_eq!(result.receipt.outcome, Outcome::Answered);
+    assert_eq!(result.receipt.budget_hit, Some(BudgetKind::ToolCalls));
+    assert_eq!(result.receipt.totals.tool_calls, 4);
+    let seen = client.seen.lock().unwrap();
+    assert_eq!(seen.len(), 2);
+    assert_eq!(seen[1].tools.len(), 0, "the last round offers no tools");
+    let note = &seen[1].messages.last().unwrap().content;
+    assert!(note.contains("the run has no tool calls left"), "{note}");
+}
+
+#[tokio::test]
 async fn the_last_round_comes_before_the_tokens_run_out() {
     // The first round fits with room for another and an answer (twice the
     // request, plus the 400 a reply may take); after it, the second doesn't.

@@ -660,7 +660,19 @@ impl Session {
         with_tools: bool,
     ) -> Result<(ChatRequest, RoutePolicy, u64), ModelStop> {
         if let Some(kind) = self.stopped() {
-            return Err(ModelStop::Budget(kind));
+            // A call that offers no tools isn't stopped by the tool-call
+            // limit: it's how a run that used its calls up still answers.
+            // A round of several calls can pass the limit (a call refused
+            // for it marks it hit), and then the last round was refused too,
+            // so an investigator's twelve reads ended with no report
+            // (2026-12-22). The runtime stopping, or time, still stops it.
+            let answers_anyway = kind == BudgetKind::ToolCalls
+                && !with_tools
+                && !self.stopping()
+                && !self.time_left().is_zero();
+            if !answers_anyway {
+                return Err(ModelStop::Budget(kind));
+            }
         }
         let budget = self.config.budget;
         if self.totals.rounds >= budget.max_rounds {
@@ -1244,10 +1256,13 @@ impl Session {
 
     /// Ends the run and writes its receipt. A claim the record contradicts is
     /// corrected: a run that hit a budget says so whatever was claimed, and
-    /// no run counts as answered unless a model answered.
+    /// no run counts as answered unless a model answered. One exception: a
+    /// run whose tool calls ran out and that then answered, in the round
+    /// that offers no tools, answered; `budget_hit` still names the limit.
     pub async fn finish(mut self, claimed: Outcome) -> Receipt {
         let any_answer = self.model_calls.iter().any(|entry| entry.model.is_some());
         let outcome = match (self.hit, claimed) {
+            (Some(BudgetKind::ToolCalls), Outcome::Answered) if any_answer => Outcome::Answered,
             (Some(_), _) => Outcome::BudgetHit,
             (None, Outcome::BudgetHit | Outcome::Answered) if !any_answer => Outcome::ModelFailed,
             (None, Outcome::BudgetHit) => Outcome::Answered,

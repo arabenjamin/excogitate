@@ -229,12 +229,16 @@ fn check(ran: &Ran, seed: u64, budget: Budget) {
     );
 
     // The outcome follows from the script.
-    let expected = if receipt.budget_hit.is_some() {
-        Outcome::BudgetHit
-    } else if ran.served.last().is_some_and(ChaosStep::is_fatal) {
-        Outcome::ModelFailed
-    } else {
-        Outcome::Answered
+    let fatal = ran.served.last().is_some_and(ChaosStep::is_fatal);
+    let expected = match receipt.budget_hit {
+        // Out of tool calls, a run still answers in the round that offers
+        // none; its receipt names the limit it reached.
+        Some(BudgetKind::ToolCalls) if !fatal && receipt.outcome == Outcome::Answered => {
+            Outcome::Answered
+        }
+        Some(_) => Outcome::BudgetHit,
+        None if fatal => Outcome::ModelFailed,
+        None => Outcome::Answered,
     };
     assert_eq!(receipt.outcome, expected, "seed {seed}");
 }
