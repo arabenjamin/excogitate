@@ -3,6 +3,27 @@
 All notable changes are listed here. The file is generated from the
 Conventional Commits by [git-cliff](https://git-cliff.org) (`cliff.toml`).
 
+## [0.39.0] - 2026-12-22
+
+### Added
+
+- **workflow:** the answer step, a third step kind (`type: answer`). It
+  gathers its context in code, each source under its label between
+  `BEGIN`/`END` fences and marked as data, then asks the agent's model
+  once, with no tools, for an answer that meets `answer.schema` (strict, of
+  an object). `context` lists up to 16 sources, each a read tool with
+  arguments checked at load (a write is refused) or text from templates;
+  `sources` takes one reference to a list chosen at run time, such as a
+  context builder's spec, each checked as it runs and never called if it
+  isn't a read. A failing source says so in its section and the step goes
+  on, unless it's `required`. Past `context_chars` (60,000 by default) the
+  largest sections are cut first, each saying how much it kept. A reply
+  that misses the schema is sent back once with the reason; refused twice,
+  the step fails saying why. One session gathers and answers, so one
+  receipt holds every call, under the run's budget, privacy and payer.
+  Later steps read `{{steps.<id>.answer.<field>}}`; Harness² may edit its
+  message, never what it gathers
+
 ## [0.38.0] - 2026-12-21
 
 ### Added
