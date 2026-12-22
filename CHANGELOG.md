@@ -3,6 +3,27 @@
 All notable changes are listed here. The file is generated from the
 Conventional Commits by [git-cliff](https://git-cliff.org) (`cliff.toml`).
 
+## [0.42.0] - 2026-12-22
+
+### Added
+
+- **route:** `small_talk_unless {asked, otherwise}`: a turn chosen as
+  small talk, or as nothing, whose words, whole, match `asked` goes to the
+  `otherwise` profile, recorded as `not_small_talk`, so a turn that asks to
+  look something up is never answered "I don't have it" with nothing
+  looked up. A part of a split turn is chosen for with the whole turn
+  beside it (`part_of`), so what the turn said once for all its parts
+  isn't lost
+- **workflow:** a later step reads what an answer step gathered, source by
+  source, as `{{steps.<id>.sources}}`
+
+### Fixed
+
+- **http:** among one caller's credentials for a host, the one whose
+  `methods` name the request's method is carried; until now the first was,
+  whatever the method, and a plugin with a GET key and a POST key for one
+  host had its POSTs sent with the GET key and refused
+
 ## [0.41.0] - 2026-12-22
 
 ### Fixed
