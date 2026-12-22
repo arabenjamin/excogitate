@@ -44,6 +44,8 @@ struct Script {
     /// revisions: no handshake, and every request must say its revision in
     /// `_meta` and in headers.
     speaks: Option<Vec<&'static str>>,
+    /// Tools it no longer offers, as a server renames or drops one.
+    withdrawn: Vec<&'static str>,
 }
 
 /// A stateless server's answer to `message`, as a modern one refuses what
@@ -72,7 +74,7 @@ fn stateless_answer(script: &mut Script, headers: &HeaderMap, message: &Value) -
     let mut result = match method.as_str() {
         "server/discover" => json!({"supportedVersions": speaks, "capabilities": {"tools": {}},
                                     "ttlMs": 0, "cacheScope": "public"}),
-        "tools/list" => json!({"tools": tools(), "ttlMs": 0, "cacheScope": "public"}),
+        "tools/list" => json!({"tools": offered(script), "ttlMs": 0, "cacheScope": "public"}),
         "tools/call" => {
             // As GitHub's server does: an argument the schema marks
             // x-mcp-header must come in its Mcp-Param header too.
@@ -99,6 +101,19 @@ fn stateless_answer(script: &mut Script, headers: &HeaderMap, message: &Value) -
 }
 
 type Shared = Arc<Mutex<Script>>;
+
+/// What it lists: its tools, less any withdrawn.
+fn offered(script: &Script) -> Value {
+    let all = tools();
+    Value::Array(
+        all.as_array()
+            .unwrap()
+            .iter()
+            .filter(|tool| !script.withdrawn.contains(&tool["name"].as_str().unwrap()))
+            .cloned()
+            .collect(),
+    )
+}
 
 fn tools() -> Value {
     json!([
@@ -152,7 +167,7 @@ async fn serve(
     };
     let result = match method.as_str() {
         "initialize" => json!({"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}}),
-        "tools/list" => json!({"tools": tools()}),
+        "tools/list" => json!({"tools": offered(&script)}),
         "tools/call" => {
             script.calls.push(message["params"].clone());
             match message["params"]["name"].as_str() {
@@ -493,6 +508,45 @@ async fn a_server_down_at_startup_uses_its_kept_listing() {
     script.lock().unwrap().down = None;
     let (status, content) = call(&mut session, "jobs_search_jobs", &json!({"query": "x"})).await;
     assert_eq!(status, CallStatus::Ran, "{content}");
+}
+
+#[tokio::test]
+async fn a_tool_the_server_drops_is_kept_failing_and_startup_goes_on() {
+    let script = Shared::default();
+    let url = server(&script).await;
+    let store = Arc::new(MemoryStore::new(3));
+    installed(&store, &[config(&url)]).await.unwrap();
+
+    // The server stops offering a tool the config names: startup goes on.
+    script.lock().unwrap().withdrawn = vec!["fail"];
+    let (registry, done) = installed(&store, &[config(&url)]).await.unwrap();
+    assert_eq!(done[0].gone, ["fail"]);
+    assert_eq!(done[0].tools, ["jobs_search_jobs", "jobs_fail"]);
+    let mut session = session(registry, DataClass::Private);
+    let (status, content) = call(&mut session, "jobs_fail", &json!({})).await;
+    assert_eq!(status, CallStatus::Failed);
+    assert!(
+        content.contains("the MCP server jobs: it no longer offers fail")
+            && content.contains("it offers apply, search-jobs"),
+        "{content}"
+    );
+    let before = script.lock().unwrap().calls.len();
+    let (status, content) = call(&mut session, "jobs_search_jobs", &json!({"query": "x"})).await;
+    assert_eq!(status, CallStatus::Ran, "{content}");
+    assert_eq!(
+        script.lock().unwrap().calls.len(),
+        before + 1,
+        "only the offered tool reached it"
+    );
+
+    // Its listing still knows it, so the next start goes on too.
+    let (_, again) = installed(&store, &[config(&url)]).await.unwrap();
+    assert_eq!(again[0].gone, ["fail"]);
+
+    // Offered again, it's an ordinary tool.
+    script.lock().unwrap().withdrawn.clear();
+    let (_, back) = installed(&store, &[config(&url)]).await.unwrap();
+    assert_eq!(back[0].gone, Vec::<String>::new());
 }
 
 #[tokio::test]

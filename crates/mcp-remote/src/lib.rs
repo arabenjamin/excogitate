@@ -54,6 +54,9 @@ pub struct Installed {
     pub tools: Vec<String>,
     /// Why the server couldn't be listed, when its kept listing was used.
     pub from_kept: Option<String>,
+    /// The tools it offered before and doesn't now: kept from its last
+    /// listing, so startup goes on, but every call to one fails saying so.
+    pub gone: Vec<String>,
 }
 
 fn definition(config: &McpServerConfig, listed: &Listed) -> Result<ToolDefinition, RemoteError> {
@@ -88,40 +91,113 @@ fn definition(config: &McpServerConfig, listed: &Listed) -> Result<ToolDefinitio
     ))
 }
 
-/// The tools named in `config`, from what the server listed.
-fn chosen(config: &McpServerConfig, offered: &[Value]) -> Result<Vec<Listed>, RemoteError> {
+/// The tools named in `config`, from what the server listed, and the names
+/// it doesn't offer.
+fn chosen(config: &McpServerConfig, offered: &[Value]) -> (Vec<Listed>, Vec<String>) {
     let by_name: BTreeMap<&str, &Value> = offered
         .iter()
         .filter_map(|tool| Some((tool.get("name")?.as_str()?, tool)))
         .collect();
-    config
-        .tools
+    let mut listed = Vec::new();
+    let mut missing = Vec::new();
+    for wanted in &config.tools {
+        let Some(tool) = by_name.get(wanted.as_str()) else {
+            missing.push(wanted.clone());
+            continue;
+        };
+        listed.push(Listed {
+            name: wanted.clone(),
+            description: tool
+                .get("description")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .chars()
+                .take(4096)
+                .collect(),
+            input_schema: tool
+                .get("inputSchema")
+                .cloned()
+                .unwrap_or_else(|| serde_json::json!({"type": "object"})),
+        });
+    }
+    (listed, missing)
+}
+
+/// The names a server offers, for a message: the first 40, by name.
+fn offered_names(offered: &[Value]) -> String {
+    let names: std::collections::BTreeSet<&str> = offered
+        .iter()
+        .filter_map(|tool| tool.get("name")?.as_str())
+        .collect();
+    names.into_iter().take(40).collect::<Vec<_>>().join(", ")
+}
+
+/// The tools `config` names that the server no longer offers, from its
+/// kept listing. A server can rename or drop a tool (Home Assistant's
+/// `assist_satellite__HassBroadcast`, 2026-12-22), and then startup
+/// stopped, and the whole runtime with it. A name it never offered, in no
+/// kept listing, is still a mistake in the config, and stops startup.
+async fn kept_for_gone(
+    config: &McpServerConfig,
+    listings: &Listings,
+    missing: &[String],
+    offered: &[Value],
+) -> Result<Vec<Listed>, RemoteError> {
+    if missing.is_empty() {
+        return Ok(Vec::new());
+    }
+    let kept = listings.get(&config.name).await.map_err(RemoteError)?;
+    missing
         .iter()
         .map(|wanted| {
-            let tool = by_name.get(wanted.as_str()).ok_or_else(|| {
-                let names: Vec<&str> = by_name.keys().take(40).copied().collect();
-                RemoteError(format!(
-                    "MCP server {}: it doesn't offer {wanted}; it offers {}",
-                    config.name,
-                    names.join(", ")
-                ))
-            })?;
-            Ok(Listed {
-                name: wanted.clone(),
-                description: tool
-                    .get("description")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .chars()
-                    .take(4096)
-                    .collect(),
-                input_schema: tool
-                    .get("inputSchema")
-                    .cloned()
-                    .unwrap_or_else(|| serde_json::json!({"type": "object"})),
-            })
+            kept.as_ref()
+                .and_then(|kept| kept.tools.iter().find(|tool| &tool.name == wanted))
+                .cloned()
+                .ok_or_else(|| {
+                    RemoteError(format!(
+                        "MCP server {}: it doesn't offer {wanted}; it offers {}",
+                        config.name,
+                        offered_names(offered)
+                    ))
+                })
         })
         .collect()
+}
+
+/// Registers each tool listed on `server`, a gone one as unavailable;
+/// returns the names they're offered under.
+fn register(
+    registry: &mut ToolRegistry,
+    server: &Arc<Server>,
+    config: &McpServerConfig,
+    listed: &[Listed],
+    gone: &[String],
+    offers: &str,
+) -> Result<Vec<String>, RemoteError> {
+    let mut names = Vec::new();
+    for tool in listed {
+        let mut definition = definition(config, tool)?;
+        let mut remote = RemoteTool::new(Arc::clone(server), tool.name.clone(), definition.clone())
+            .with_param_headers(transport::param_headers(&tool.input_schema));
+        if gone.contains(&tool.name) {
+            let why = format!(
+                "it no longer offers {} (gone from its listing at startup, {}); it offers {offers}",
+                tool.name,
+                Utc::now().date_naive()
+            );
+            definition.description = format!("UNAVAILABLE: {why}. {}", definition.description)
+                .chars()
+                .take(MAX_DESCRIPTION_CHARS + 400)
+                .collect();
+            remote = RemoteTool::new(Arc::clone(server), tool.name.clone(), definition.clone())
+                .gone(why);
+        }
+        names.push(definition.name.clone());
+        registry
+            .register(Arc::new(remote))
+            .map_err(|error| RemoteError(format!("MCP server {}: {error}", config.name)))?;
+    }
+    Ok(names)
 }
 
 async fn install_one(
@@ -156,9 +232,18 @@ async fn install_one(
         key,
         Duration::from_secs(u64::from(config.timeout_seconds)),
     );
+    let mut gone = Vec::new();
+    let mut offers = String::new();
     let (listed, from_kept) = match connection.list_tools().await {
         Ok(offered) => {
-            let listed = chosen(config, &offered)?;
+            let (mut listed, missing) = chosen(config, &offered);
+            let kept = kept_for_gone(config, listings, &missing, &offered).await?;
+            if !kept.is_empty() {
+                offers = offered_names(&offered);
+            }
+            gone.clone_from(&missing);
+            // Kept in the listing too, so a later start still knows them.
+            listed.extend(kept);
             listings
                 .put(&Listing {
                     server: config.name.clone(),
@@ -209,27 +294,20 @@ async fn install_one(
         no_log: config.no_log,
         max_result_chars: config.max_result_chars,
     });
-    let mut names = Vec::new();
-    for tool in &listed {
-        let definition = definition(config, tool)?;
-        names.push(definition.name.clone());
-        registry
-            .register(Arc::new(
-                RemoteTool::new(Arc::clone(&server), tool.name.clone(), definition)
-                    .with_param_headers(transport::param_headers(&tool.input_schema)),
-            ))
-            .map_err(|error| RemoteError(format!("MCP server {}: {error}", config.name)))?;
-    }
+    let names = register(registry, &server, config, &listed, &gone, &offers)?;
     Ok(Installed {
         server: config.name.clone(),
         tools: names,
         from_kept,
+        gone,
     })
 }
 
 /// Lists each server and registers the tools taken from it. A server that
 /// can't be listed has its kept listing used; one with none stops startup,
-/// as does any setting that's wrong.
+/// as does any setting that's wrong. A tool it offered before and doesn't
+/// now is kept from its listing and fails every call saying so
+/// ([`Installed::gone`]); one it never offered stops startup.
 ///
 /// # Errors
 ///

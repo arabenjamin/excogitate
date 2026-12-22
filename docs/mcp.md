@@ -122,7 +122,15 @@ mcp_servers:
 At startup each server is listed, and each tool named becomes
 `<name>_<tool>` (lower case, anything but letters, digits and `_` as `_`).
 What a server offers beyond the tools named can't be reached. A tool named
-that the server doesn't offer stops startup, saying what it does offer.
+that the server has never offered stops startup, saying what it does offer.
+One it offered before and doesn't now (a server can rename or drop a tool)
+doesn't: it's kept from the server's last listing, so the definitions that
+name it still load, its description starts `UNAVAILABLE`, every call fails
+saying the server no longer offers it and what it does offer, and the
+server is never asked. Startup says so on stderr. Rename or drop it in the
+config to clear it. (Until 0.41.0 it stopped startup: Home Assistant
+renamed `assist_satellite__HassBroadcast` on 2026-12-22, and the whole
+runtime stayed down until the config changed.)
 
 | Excogitate sets | To |
 |---|---|

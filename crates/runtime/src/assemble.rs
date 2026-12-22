@@ -300,6 +300,13 @@ impl Runtime {
             if let Some(why) = &remote.from_kept {
                 eprintln!("MCP server {} couldn't be listed: {why}", remote.server);
             }
+            if !remote.gone.is_empty() {
+                eprintln!(
+                    "MCP server {} no longer offers {}: each is kept from its last listing, and fails every call, until config.yaml renames or drops it",
+                    remote.server,
+                    remote.gone.join(", ")
+                );
+            }
         }
         let mut runtime = Self::finish(store, sink, parts, config)?;
         runtime.plugins = Arc::new(installed);

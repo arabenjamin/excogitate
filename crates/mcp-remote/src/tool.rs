@@ -35,6 +35,7 @@ pub struct RemoteTool {
     remote: String,
     definition: ToolDefinition,
     headers: Vec<(String, String)>,
+    gone: Option<String>,
 }
 
 impl RemoteTool {
@@ -46,7 +47,16 @@ impl RemoteTool {
             remote,
             definition,
             headers: Vec::new(),
+            gone: None,
         }
+    }
+
+    /// The tool, as one the server no longer offers: every call fails
+    /// saying `why`, and the server is never asked.
+    #[must_use]
+    pub fn gone(mut self, why: String) -> Self {
+        self.gone = Some(why);
+        self
     }
 
     /// The tool, sending the arguments its schema marks `x-mcp-header` in
@@ -134,6 +144,12 @@ impl Tool for RemoteTool {
 
     async fn run(&self, arguments: Value, context: ToolContext) -> Result<ToolOutput, ToolFailure> {
         let server = &self.server;
+        if let Some(why) = &self.gone {
+            return Err(ToolFailure::new(bounded(&format!(
+                "the MCP server {}: {why}",
+                server.name
+            ))));
+        }
         if context.data_class == DataClass::Private && !server.no_log {
             return Err(ToolFailure::new(format!(
                 "refused: the run is private, and the MCP server {} isn't marked no_log",
