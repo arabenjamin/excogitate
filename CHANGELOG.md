@@ -3,6 +3,22 @@
 All notable changes are listed here. The file is generated from the
 Conventional Commits by [git-cliff](https://git-cliff.org) (`cliff.toml`).
 
+## [0.44.0] - 2026-12-23
+
+### Added
+
+- **runtime:** what goes wrong can be sent to an error tracker. With
+  `EXCOGITATE_ERRORS_DSN` set to a project's address on a server that speaks
+  the Sentry protocol, such as GlitchTip, `server` and `serve` send crashes,
+  failed jobs, runs that ended badly, failed model and tool calls, and the
+  problems that were only printed. Unset, nothing is sent. See
+  [errors](docs/env.md#errors)
+
+### Changed
+
+- Some problems in the server's log are worded with what failed first, such
+  as `a schedule couldn't fire (name): why`
+
 ## [0.43.0] - 2026-12-23
 
 ### Added
