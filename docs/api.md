@@ -326,4 +326,5 @@ In Compose, run them in the server's container:
 `GET /api/v1/definitions/{kind}?limit=&offset=` and
 `GET /api/v1/definitions/{kind}/{name}`, where `kind` is `agent`, `workflow` or
 `schedule`. These are read-only: a definition's [one home](workflows.md) is its
-file.
+file. A workflow's has `harness`, the hash its run reports carry, so a run can
+be matched to the version it ran.

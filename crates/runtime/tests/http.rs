@@ -1017,8 +1017,16 @@ async fn definitions_can_be_read_and_say_where_they_came_from() {
     let listed = body_of(running.get("/api/v1/definitions/workflow").await).await;
     assert_eq!(listed["items"][0]["name"], "flow");
     assert_eq!(listed["items"][0]["source"], "file:workflows/flow.yaml");
+    // The hash its runs carry, worked out from the definition it's beside.
+    let flow: workflow::Workflow =
+        serde_json::from_value(listed["items"][0]["body"].clone()).unwrap();
+    assert_eq!(
+        listed["items"][0]["harness"],
+        workflow::workflow_harness(&flow)
+    );
     let one = body_of(running.get("/api/v1/definitions/agent/helper").await).await;
     assert_eq!(one["body"]["system_prompt"], "You help.");
+    assert_eq!(one.get("harness"), None);
     assert_eq!(
         running.get("/api/v1/definitions/agent/nope").await.status(),
         StatusCode::NOT_FOUND

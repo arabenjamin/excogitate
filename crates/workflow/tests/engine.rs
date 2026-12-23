@@ -277,6 +277,29 @@ async fn steps_feed_each_other_in_order() {
 }
 
 #[tokio::test]
+async fn a_run_names_the_version_of_the_workflow_it_ran() {
+    let log = Arc::new(Recorder::default());
+    let good = tool("good", Ok(json!({})), 0, &log);
+    let bad = tool("bad", Err("it broke"), 0, &log);
+    let harness = harness(vec![], vec![good, bad], log).await;
+    let first = json!([tool_step("only", "good", &json!({}))]);
+    define(&harness, first, json!({})).await;
+    let run = harness.engine.run("flow", subject()).await.unwrap();
+    let again = harness.engine.run("flow", subject()).await.unwrap();
+    let defined = harness.engine.workflow("flow").await.unwrap().unwrap();
+    assert_eq!(run.harness, harness.engine.workflow_harness(&defined));
+    assert_eq!(run.harness, again.harness);
+
+    // An edited workflow is another version, and a failed run says which too.
+    let edited = json!([tool_step("only", "bad", &json!({}))]);
+    define(&harness, edited, json!({})).await;
+    let failed = harness.engine.run("flow", subject()).await.unwrap();
+    assert_eq!(failed.outcome, RunOutcome::Failed);
+    assert_ne!(failed.harness, run.harness);
+    assert_eq!(failed.harness.len(), 16);
+}
+
+#[tokio::test]
 async fn a_failed_step_stops_the_run_and_says_which() {
     let log = Arc::new(Recorder::default());
     let bad = tool("bad", Err("it broke"), 0, &log);

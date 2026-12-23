@@ -28,6 +28,6 @@ pub use engine::{
 pub use instructions::{Instructions, instructions};
 /// The sources each agent's run may read; the memory tool reads it.
 pub use memory::SourceChoices;
-pub use probe::{ProbeRun, WorkflowProbe};
+pub use probe::{ProbeRun, WorkflowProbe, workflow_harness};
 pub use skill::{MAX_SKILL_CHARS, MAX_SKILLS, Skill, check_skills, with_skills};
 pub use template::{TemplateError, references, render_text, render_value};

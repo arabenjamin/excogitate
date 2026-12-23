@@ -138,6 +138,10 @@ pub struct WorkflowRun {
     /// The workflow.
     #[schemars(length(max = 64))]
     pub workflow: String,
+    /// The harness id of the definition that ran: runs of a workflow with
+    /// the same one ran the same steps.
+    #[schemars(length(max = 64))]
+    pub harness: String,
     /// How it ended.
     pub outcome: RunOutcome,
     /// Why it failed: the step, and what went wrong.
@@ -466,6 +470,7 @@ impl Engine {
         }
         WorkflowRun {
             workflow: name.to_owned(),
+            harness: self.workflow_harness(workflow),
             outcome: if failure.is_some() {
                 RunOutcome::Failed
             } else {

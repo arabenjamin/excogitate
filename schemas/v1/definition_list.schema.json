@@ -8,6 +8,14 @@
           "description": "What it says.",
           "x-extension": "the definition, which met its own schema when loaded"
         },
+        "harness": {
+          "description": "A workflow's harness id, which its run reports carry too. Absent for\nan agent or a schedule.",
+          "maxLength": 64,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "name": {
           "description": "Its name.",
           "maxLength": 64,

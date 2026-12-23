@@ -437,9 +437,11 @@ skipped. A step fails if:
 
 Every run keeps this as the job's result
 ([schema](../schemas/v1/workflow_run.schema.json)), whether it worked or not: its
-output, its cost, and each step's status and receipt. An output over 200,000
-characters is cut, becomes text and has `output_truncated` set. A run that fails
-is a dead job, and `last_error` says which step and why.
+output, its cost, and each step's status and receipt. `harness` is a hash of
+the definition that ran, so runs before and after an edit can be told apart;
+its agents have [harness ids](dispatch.md#trajectories) of their own. An output
+over 200,000 characters is cut, becomes text and has `output_truncated` set. A
+run that fails is a dead job, and `last_error` says which step and why.
 
 `workflow_time_limit_seconds` in `config.yaml` limits a whole run, 1800 by default.
 Like any job, a run isn't retried unless its schedule sets `max_attempts`, because

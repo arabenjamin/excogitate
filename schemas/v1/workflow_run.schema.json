@@ -589,6 +589,11 @@
         "null"
       ]
     },
+    "harness": {
+      "description": "The harness id of the definition that ran: runs of a workflow with\nthe same one ran the same steps.",
+      "maxLength": 64,
+      "type": "string"
+    },
     "outcome": {
       "$ref": "#/$defs/RunOutcome",
       "description": "How it ended."
@@ -617,6 +622,7 @@
   },
   "required": [
     "workflow",
+    "harness",
     "outcome",
     "output_truncated",
     "steps",

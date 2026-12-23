@@ -47,6 +47,13 @@ pub struct ProbeRun {
     pub receipt: Receipt,
 }
 
+/// What decides how `workflow` behaves, for its harness id: its definition.
+/// Its agents have harness ids of their own.
+#[must_use]
+pub fn workflow_harness(workflow: &Workflow) -> String {
+    harness_id(&json!({ "workflow": workflow }))
+}
+
 impl Engine {
     /// The workflow defined as `name`, if there is one.
     ///
@@ -61,7 +68,7 @@ impl Engine {
     /// definition. Its agents have harness ids of their own.
     #[must_use]
     pub fn workflow_harness(&self, workflow: &Workflow) -> String {
-        harness_id(&json!({ "workflow": workflow }))
+        workflow_harness(workflow)
     }
 
     /// The names of the agents defined now.

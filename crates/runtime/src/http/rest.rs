@@ -15,7 +15,7 @@ use serde_json::Value;
 use store::{Definition, DefinitionKey, DefinitionKind, Job, JobId, JobStatus, PageRequest};
 use uuid::Uuid;
 use work::Enqueued;
-use workflow::WorkflowError;
+use workflow::{Workflow, WorkflowError, workflow_harness};
 
 use schema::schema_of;
 
@@ -179,6 +179,11 @@ pub struct DefinitionView {
     pub source: String,
     /// When it was last written.
     pub updated_at: DateTime<Utc>,
+    /// A workflow's harness id, which its run reports carry too. Absent for
+    /// an agent or a schedule.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = 64))]
+    pub harness: Option<String>,
     /// What it says.
     #[schemars(extend("x-extension" = "the definition, which met its own schema when loaded"))]
     pub body: Value,
@@ -186,10 +191,15 @@ pub struct DefinitionView {
 
 impl From<Definition> for DefinitionView {
     fn from(definition: Definition) -> Self {
+        let harness = (definition.key.kind == DefinitionKind::Workflow)
+            .then(|| serde_json::from_value::<Workflow>(definition.body.clone()).ok())
+            .flatten()
+            .map(|workflow| workflow_harness(&workflow));
         Self {
             name: definition.key.name,
             source: definition.source,
             updated_at: definition.updated_at,
+            harness,
             body: definition.body,
         }
     }
