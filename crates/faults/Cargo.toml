@@ -10,7 +10,12 @@ publish = false
 
 [dependencies]
 # No `contexts`: the machine's name and system aren't sent.
-sentry = { version = "0.49", default-features = false, features = ["backtrace", "panic", "reqwest", "rustls"] }
+sentry = { version = "0.49", default-features = false, features = [
+  "backtrace",
+  "panic",
+  "reqwest",
+  "rustls",
+] }
 
 [dev-dependencies]
 sentry = { version = "0.49", default-features = false, features = ["test"] }
