@@ -431,7 +431,11 @@ pub(crate) async fn payer(
             .unwrap_or(default_day_cap_usd_micros),
         Ok(_) => 0,
         Err(error) => {
-            eprintln!("couldn't read {actor}'s day cap, so they may spend nothing: {error}");
+            faults::problem_about(
+                "couldn't read a day cap, so they may spend nothing",
+                actor,
+                &error.to_string(),
+            );
             0
         }
     };
@@ -466,7 +470,11 @@ impl crate::Runtime {
                     allowance_usd_micros: provider.allowance_on(day, None),
                 }),
                 Err(error) => {
-                    eprintln!("metrics: couldn't read {}'s spend: {error}", provider.name);
+                    faults::problem_about(
+                        "metrics: couldn't read spend",
+                        &provider.name,
+                        &error.to_string(),
+                    );
                 }
             }
         }
@@ -478,7 +486,7 @@ impl crate::Runtime {
             let found = match people(store, page).await {
                 Ok(found) => found,
                 Err(error) => {
-                    eprintln!("metrics: couldn't list people: {error}");
+                    faults::problem("metrics: couldn't list people", &error.to_string());
                     break;
                 }
             };
@@ -493,7 +501,11 @@ impl crate::Runtime {
                             allowance_usd_micros: 0,
                         }),
                         Err(error) => {
-                            eprintln!("metrics: couldn't read {}'s spend: {error}", person.id);
+                            faults::problem_about(
+                                "metrics: couldn't read spend",
+                                &person.id,
+                                &error.to_string(),
+                            );
                         }
                     }
                 }

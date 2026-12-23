@@ -186,7 +186,9 @@ impl Scheduler {
             match self.fire(&definition, now).await {
                 Ok(true) => fired.push(name),
                 Ok(false) => {}
-                Err(error) => eprintln!("schedule {name}: {error}"),
+                Err(error) => {
+                    faults::problem_about("a schedule couldn't fire", &name, &error.to_string());
+                }
             }
         }
         Ok(fired)
@@ -233,7 +235,10 @@ impl Scheduler {
     pub async fn run(self, interval: Duration, mut shutdown: watch::Receiver<bool>) {
         while !*shutdown.borrow() {
             if let Err(error) = self.tick(Utc::now()).await {
-                eprintln!("the scheduler couldn't read its schedules: {error}");
+                faults::problem(
+                    "the scheduler couldn't read its schedules",
+                    &error.to_string(),
+                );
             }
             // A closed channel means nobody can ever say stop.
             let _ = tokio::time::timeout(interval, shutdown.changed()).await;

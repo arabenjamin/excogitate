@@ -9,6 +9,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+faults = { path = "../faults" }
 async-trait.workspace = true
 chrono.workspace = true
 chrono-tz = "0.10"

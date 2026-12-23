@@ -1,0 +1,19 @@
+[package]
+name = "faults"
+description = "Tells an error tracker what went wrong, when one is set."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+# No `contexts`: the machine's name and system aren't sent.
+sentry = { version = "0.49", default-features = false, features = ["backtrace", "panic", "reqwest", "rustls"] }
+
+[dev-dependencies]
+sentry = { version = "0.49", default-features = false, features = ["test"] }
+
+[lints]
+workspace = true

@@ -128,6 +128,12 @@ impl JobOutcome {
 pub trait JobObserver: Send + Sync + std::fmt::Debug {
     /// `job`'s attempt ended as `outcome`.
     fn finished(&self, job: &Job, outcome: JobOutcome);
+
+    /// `job`'s attempt failed, for `message`, and ended as `outcome`. Told
+    /// just before [`JobObserver::finished`] is.
+    fn failed(&self, job: &Job, outcome: JobOutcome, message: &str) {
+        let _ = (job, outcome, message);
+    }
 }
 
 #[derive(Debug)]
@@ -245,7 +251,7 @@ impl Worker {
         match self.transport.claim(name, &self.kinds, now, until).await {
             Ok(job) => job,
             Err(error) => {
-                eprintln!("couldn't claim a job: {error}");
+                faults::problem("couldn't claim a job", &error.to_string());
                 None
             }
         }
@@ -258,7 +264,11 @@ impl Worker {
                     eprintln!("job {} ({}) succeeded", job.id, job.kind);
                     self.tell(&job, JobOutcome::Succeeded);
                 }
-                Err(error) => eprintln!("job {} finished but wasn't recorded: {error}", job.id),
+                Err(error) => faults::problem_about(
+                    "a job finished but wasn't recorded",
+                    &job.kind,
+                    &format!("{}: {error}", job.id),
+                ),
             },
             Err(failure) => {
                 eprintln!(
@@ -311,18 +321,17 @@ impl Worker {
         let wait = TimeDelta::from_std(self.backoff(job.attempts)).unwrap_or(TimeDelta::MAX);
         let now = Utc::now();
         let retry_at = now.checked_add_signed(wait).unwrap_or(now);
+        let message = bounded(&failure.message);
         if let Err(error) = self
             .transport
-            .fail(
-                job.id,
-                name,
-                &bounded(&failure.message),
-                failure.result,
-                retry_at,
-            )
+            .fail(job.id, name, &message, failure.result, retry_at)
             .await
         {
-            eprintln!("job {} failed but wasn't recorded: {error}", job.id);
+            faults::problem_about(
+                "a job failed but wasn't recorded",
+                &job.kind,
+                &format!("{}: {error}; it failed for: {message}", job.id),
+            );
             return;
         }
         // The attempt being counted is the job's last when it reaches its
@@ -332,6 +341,9 @@ impl Worker {
         } else {
             JobOutcome::Retried
         };
+        if let Some(observer) = &self.observer {
+            observer.failed(job, outcome, &message);
+        }
         self.tell(job, outcome);
     }
 }

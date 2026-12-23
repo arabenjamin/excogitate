@@ -69,6 +69,16 @@ impl Program {
 pub async fn main(program: Program) -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    // Only for what keeps running: the other commands answer whoever ran them.
+    let tracker = match arguments.as_slice() {
+        ["serve" | "server"] => crate::failures::track(program.name, program.version),
+        _ => Ok(None),
+    };
+    // Held to the end, then sends what's still waiting.
+    let _tracker = match tracker {
+        Ok(tracker) => tracker,
+        Err(error) => return exit_code(Err(error)),
+    };
     let result = match arguments.as_slice() {
         [] | ["--version" | "version"] => {
             println!("{}", program.banner());
@@ -118,7 +128,7 @@ fn exit_code(result: Result<(), RunError>) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("error: {error}");
+            faults::problem("error", &error.to_string());
             ExitCode::FAILURE
         }
     }

@@ -596,9 +596,9 @@ impl Runtime {
         // Last, so a slow webhook can't come between the file and its record.
         change.notice = self.notify(change_id, &change).await;
         if let Err(error) = self.put_change(change_id, &change).await {
-            eprintln!(
-                "change {change_id} is live, but how the owner was told wasn't kept: {}",
-                error.message()
+            faults::problem(
+                "a change is live, but how the owner was told wasn't kept",
+                &format!("{change_id}: {}", error.message()),
             );
         }
         Ok(Adoption {

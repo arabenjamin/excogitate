@@ -99,7 +99,7 @@ pub(crate) async fn keep_pruning(
             );
         }
         for problem in &swept.problems {
-            eprintln!("retention failed: {problem}");
+            faults::problem("retention failed", problem);
         }
         tokio::select! {
             () = tokio::time::sleep(tick) => {}

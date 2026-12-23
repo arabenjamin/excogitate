@@ -298,7 +298,7 @@ impl Runtime {
         .await?
         {
             if let Some(why) = &remote.from_kept {
-                eprintln!("MCP server {} couldn't be listed: {why}", remote.server);
+                faults::problem_about("an MCP server couldn't be listed", &remote.server, why);
             }
             if !remote.gone.is_empty() {
                 eprintln!(

@@ -13,6 +13,7 @@ mod cli;
 mod config;
 mod connect;
 mod definitions;
+mod failures;
 mod harness;
 mod http;
 mod jobs;

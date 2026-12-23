@@ -351,7 +351,7 @@ impl Metrics {
                         }
                     }
                     Err(error) => {
-                        eprintln!("metrics: couldn't count jobs: {error}");
+                        faults::problem("metrics: couldn't count jobs", &error.to_string());
                         failed = true;
                         break;
                     }
@@ -503,6 +503,10 @@ impl work::JobObserver for Metrics {
     fn finished(&self, job: &store::Job, outcome: work::JobOutcome) {
         self.job_finished(job, outcome);
     }
+
+    fn failed(&self, job: &store::Job, outcome: work::JobOutcome, message: &str) {
+        crate::failures::job_failed(job, outcome, message);
+    }
 }
 
 /// The metric name prefix for a product name: lower case, and anything but
@@ -540,11 +544,14 @@ impl MetricsSink {
 impl EventSink for MetricsSink {
     async fn append(&self, events: Vec<Event>) -> Result<(), EventError> {
         for event in &events {
+            // Before it's counted, which forgets an ended run's agent.
+            crate::failures::note(event, || self.metrics.agent_of(event.run, false));
             self.metrics.count(event);
         }
         let appended = self.inner.append(events).await;
-        if appended.is_err() {
+        if let Err(error) = &appended {
             self.metrics.sink_failures.inc();
+            faults::problem("a piece of a trajectory was lost", &error.to_string());
         }
         appended
     }

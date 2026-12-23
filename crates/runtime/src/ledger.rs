@@ -22,7 +22,10 @@ impl SpendLedger for StoreLedger {
         {
             Ok(reserved) => reserved,
             Err(error) => {
-                eprintln!("the spend ledger failed, so the call is refused: {error}");
+                faults::problem(
+                    "the spend ledger failed, so the call is refused",
+                    &error.to_string(),
+                );
                 false
             }
         }
@@ -34,7 +37,11 @@ impl SpendLedger for StoreLedger {
             .settle_spend(provider, now.date_naive(), reserved, actual)
             .await
         {
-            eprintln!("the spend ledger couldn't settle a call for {provider}: {error}");
+            faults::problem_about(
+                "the spend ledger couldn't settle a call",
+                provider,
+                &error.to_string(),
+            );
         }
     }
 }

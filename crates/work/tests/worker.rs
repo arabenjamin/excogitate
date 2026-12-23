@@ -372,11 +372,19 @@ fn one_kind_has_one_handler() {
 
 /// Remembers each job attempt's outcome, in order.
 #[derive(Debug, Default)]
-struct Outcomes(std::sync::Mutex<Vec<(JobId, work::JobOutcome)>>);
+struct Outcomes(
+    std::sync::Mutex<Vec<(JobId, work::JobOutcome)>>,
+    std::sync::Mutex<Vec<String>>,
+);
 
 impl work::JobObserver for Outcomes {
     fn finished(&self, job: &Job, outcome: work::JobOutcome) {
         self.0.lock().unwrap().push((job.id, outcome));
+    }
+
+    fn failed(&self, _: &Job, outcome: work::JobOutcome, message: &str) {
+        let told = format!("{}: {message}", outcome.as_str());
+        self.1.lock().unwrap().push(told);
     }
 }
 
@@ -413,6 +421,12 @@ async fn an_observer_hears_how_each_attempt_ended() {
     );
     let dead = store.get_job(failing.id).await.unwrap().unwrap();
     assert_eq!(dead.status, JobStatus::Dead, "the store agrees");
+    let why = dead.last_error.unwrap();
+    assert_eq!(
+        *outcomes.1.lock().unwrap(),
+        [format!("retried: {why}"), format!("dead: {why}")],
+        "and why each failed"
+    );
 }
 
 #[test]

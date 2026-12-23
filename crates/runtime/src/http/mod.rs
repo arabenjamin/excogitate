@@ -143,7 +143,7 @@ impl ApiError {
     }
 
     pub(super) fn internal(error: &impl std::fmt::Display) -> Self {
-        eprintln!("request failed: {}", bounded(&error.to_string()));
+        faults::problem("request failed", &bounded(&error.to_string()));
         Self::new(
             StatusCode::INTERNAL_SERVER_ERROR,
             "internal",
@@ -297,7 +297,7 @@ impl App {
         let store = Arc::clone(&self.runtime.workflows.store);
         tokio::spawn(async move {
             if let Err(error) = auth::note_use(store.as_ref(), key).await {
-                eprintln!("couldn't note a key's use: {}", bounded(&error.to_string()));
+                faults::problem("couldn't note a key's use", &bounded(&error.to_string()));
             }
         });
     }
@@ -472,7 +472,10 @@ async fn metrics_page(State(app): State<App>) -> Response {
         .await;
     // People are read for their spend; the store must know how they're kept.
     if let Err(error) = app.auth_ready().await {
-        eprintln!("metrics: couldn't declare how people are kept: {error}");
+        faults::problem(
+            "metrics: couldn't declare how people are kept",
+            &error.to_string(),
+        );
     }
     metrics.set_spend(&app.runtime.spend_today().await);
     (
