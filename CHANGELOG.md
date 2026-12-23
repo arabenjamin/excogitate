@@ -3,6 +3,20 @@
 All notable changes are listed here. The file is generated from the
 Conventional Commits by [git-cliff](https://git-cliff.org) (`cliff.toml`).
 
+## [0.43.0] - 2026-12-23
+
+### Added
+
+- **workflow:** a run report names the version of the workflow it ran:
+  `harness`, a hash of the definition, so runs before and after an edit can
+  be told apart. `GET /api/v1/definitions/workflow` gives the same hash
+  beside each definition, so a run can be matched to its text
+
+### Changed
+
+- Bump `jsonschema` to 0.66.1, `regex` to 1.13.2, `uuid` to 1.29.3 and
+  `serde-saphyr` to 2.2.0
+
 ## [0.42.0] - 2026-12-22
 
 ### Added
