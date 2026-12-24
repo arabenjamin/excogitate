@@ -289,6 +289,14 @@ pub struct Route {
     /// pattern, it goes to its profile instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub small_talk_unless: Option<SmallTalkUnless>,
+    /// A workflow started after each answered chat turn, to try another way
+    /// of handling it beside this one. Its inputs are `request` (the turn,
+    /// or the whole request a follow-up makes), `run` (the chat's run) and
+    /// `called` (the tools it called, in order). The turn never waits on it,
+    /// and what it finds changes nothing in the answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1, max = 64))]
+    pub shadow: Option<String>,
 }
 
 impl Route {
@@ -308,6 +316,7 @@ impl Route {
             arguments_role: None,
             only_when_asked: Vec::new(),
             small_talk_unless: None,
+            shadow: None,
         }
     }
 }

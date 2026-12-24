@@ -176,6 +176,22 @@ fn check_route(
     check_role(route.arguments_role.as_ref(), "arguments_role", catalog)
 }
 
+/// The workflow a route's `shadow` names is there, and takes what a turn
+/// gives it: a chat would otherwise find out after each answer.
+fn check_shadow(name: &str, workflows: &BTreeMap<&str, Workflow>) -> Result<(), String> {
+    let workflow = workflows
+        .get(name)
+        .ok_or_else(|| format!("its shadow is the workflow {name}, and there's no such file"))?;
+    let run = uuid::Uuid::nil().to_string();
+    let inputs = crate::route::shadow_inputs("a turn", &run, &["a_tool"]);
+    Validator::from_schema(&workflow.inputs)
+        .map_err(|error| format!("its shadow {name}: {error}"))?
+        .check(&inputs)
+        .map_err(|refusal| {
+            format!("its shadow {name} must take request, run and called: {refusal}")
+        })
+}
+
 fn check_files(files: &[DefinitionFile], runtime: &Runtime) -> Result<(), DefinitionError> {
     let of_kind = |kind| files.iter().filter(move |file| file.kind == kind);
     let tools: BTreeMap<_, _> = runtime
@@ -208,6 +224,12 @@ fn check_files(files: &[DefinitionFile], runtime: &Runtime) -> Result<(), Defini
         let workflow: Workflow = parse(file)?;
         check_workflow(&workflow, &tools, &agents).map_err(|problem| invalid(file, problem))?;
         workflows.insert(file.name.as_str(), workflow);
+    }
+    if let Some(shadow) = runtime.config.route().and_then(|r| r.shadow.as_deref()) {
+        check_shadow(shadow, &workflows).map_err(|problem| DefinitionError::Invalid {
+            name: "front_door".to_owned(),
+            problem,
+        })?;
     }
     let payloads = runtime
         .job_handlers()

@@ -322,6 +322,7 @@ front_door:
   only_when_asked:
     - {profile: web, asked: '\b(web|online|latest)\b', otherwise: notes}
   small_talk_unless: {asked: '\b(search|memory|do we have)\b', otherwise: notes}
+  shadow: try-another-way        # a workflow started after each answered turn
 ```
 
 **Follow-up.** The steps below see one request, never the conversation.
@@ -399,6 +400,17 @@ trajectory, a cut result ends with how much of it is shown, and a refusal
 or a failure is shown as it is. Shown the labels, a writer wrote about
 them in place of the content.
 
+**Shadow.** `shadow` names a workflow to try another way of handling a
+turn beside this one. After a turn is answered, a job runs it with
+`request` (the owner's words, or the whole request a follow-up makes),
+`run` (the chat's run) and `called` (the tools the turn called, in order),
+which its `inputs` must take. The answer never waits for it or changes with
+it, and it's queued after anything else waiting. A turn that failed, or that
+the writer asked about because it was `unclear`, starts none; nor does one
+whose request is longer than the workflow takes, which the server's log
+notes. A shadow is a workflow like any other: if one of its steps writes, it
+writes, so one that is only to be compared should have none that act.
+
 No step is offered tools. Each choice uses the same pinned decision prompt,
 and its reply must be one of the names. The turn is one run, `chat`, and its
 trajectory records every choice (`choice`, with what was offered),
@@ -407,13 +419,14 @@ arguments kept and dropped (`arguments`), and each rule that fired
 `reads_only`, `retry`, `not_found`, `no_repeat`, `max_calls`), so a
 review sees why it went where it went. Its harness id covers the route,
 each profile's agent and the writer, so changing any of them is a new
-harness.
+harness; `shadow` isn't part of it.
 
 The route is checked when definitions load, and the server doesn't start
 if it's wrong: each profile is an agent with a description and one to six
 tools and no guardrails, which a routed turn doesn't run yet; the writer has
 no tools; `only_when_asked` names only its profiles and its patterns
-compile; and the roles are defined. An agent's name in `front_door`, which
+compile; the roles are defined; and `shadow` names a workflow that takes a
+turn's inputs. An agent's name in `front_door`, which
 was the front door before 0.17.0, is refused with what to write instead.
 
 ### Without `front_door`

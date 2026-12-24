@@ -10,18 +10,22 @@
 //! its profile has `chat_writes`: a call that would write isn't run.
 
 use std::fmt::Write as _;
+use std::sync::Arc;
 
-use dispatch::{ChatResult, ModelStop, Outcome, Session, Step, harness_id};
+use dispatch::{ChatResult, ModelStop, Outcome, Receipt, Session, Step, harness_id};
 use model::{
     ChatRequest, FinishReason, Message, ResponseSchema, Role, ToolCall, first_json_object,
 };
 use plugin_api::{Effect, ToolDefinition, ToolFailure};
+use protocol::Actor;
 use regex::RegexBuilder;
 use serde_json::{Map, Value, json};
 use store::{DefinitionKind, PageRequest};
+use work::{JobTransport as _, StoreTransport};
 use workflow::Agent;
 
 use crate::definitions::MAX_PROFILE_TOOLS;
+use crate::jobs::workflow_job;
 use crate::mcp::{ChatInput, session_with};
 use crate::{Route, Runtime};
 
@@ -31,6 +35,9 @@ pub(crate) const WRITER: &str = "writer";
 pub(crate) const MAX_PROFILES: usize = 24;
 /// The most agents read to find the default route's profiles.
 const MAX_AGENTS_READ: u32 = 1000;
+
+/// A shadow's place in the queue: after anything someone is waiting for.
+const SHADOW_PRIORITY: i32 = -100;
 
 /// The bundled arithmetic tool, which needs numbers a result gives.
 const CALCULATE: &str = "calculate";
@@ -474,8 +481,13 @@ impl Runtime {
                 }
             }
         }
+        // What runs beside a turn doesn't change how it's answered.
+        let answering = Route {
+            shadow: None,
+            ..route.clone()
+        };
         let harness = harness_id(&json!({
-            "route": route,
+            "route": answering,
             "profiles": profiles
                 .iter()
                 .map(|(name, agent)| json!({ "name": name, "harness": self.workflows.agent_harness(agent) }))
@@ -486,6 +498,8 @@ impl Runtime {
         if let Some(cap) = input.time_cap_ms {
             budget.max_duration_ms = budget.max_duration_ms.min(cap);
         }
+        let shadow = route.shadow.as_deref().filter(|_| probe.is_none());
+        let asker = input.requested_by.clone();
         let mut session = session_with(
             self,
             offered,
@@ -522,34 +536,69 @@ impl Runtime {
                 max_output_tokens: input.max_output_tokens,
             },
         };
-        let ended = turn.run(&mut session, profiles, writer).await;
-        Ok(match ended {
-            Ok(answer) => ChatResult {
-                answer: Some(answer),
-                stopped_because: None,
-                receipt: session.finish(Outcome::Answered).await,
-            },
-            Err(Stop::Model(ModelStop::Budget(kind))) => ChatResult {
-                answer: None,
-                stopped_because: Some(format!("the run's {kind:?} limit was reached")),
-                receipt: session.finish(Outcome::BudgetHit).await,
-            },
-            Err(Stop::Model(ModelStop::Failed(error))) => ChatResult {
-                answer: None,
-                stopped_because: Some(schema::bounded(&error.to_string())),
-                receipt: session.finish(Outcome::ModelFailed).await,
-            },
-            Err(Stop::Model(other)) => ChatResult {
-                answer: None,
-                stopped_because: Some(schema::bounded(&other.to_string())),
-                receipt: session.finish(Outcome::ModelFailed).await,
-            },
-            Err(Stop::Setup(why)) => ChatResult {
-                answer: None,
-                stopped_because: Some(why),
-                receipt: session.finish(Outcome::ModelFailed).await,
-            },
+        let mut handled = None;
+        let ended = turn.run(&mut session, profiles, writer, &mut handled).await;
+        let (answer, stopped_because, outcome) = match ended {
+            Ok(answer) => (Some(answer), None, Outcome::Answered),
+            Err(stop) => {
+                let (why, outcome) = stopped(stop);
+                (None, Some(why), outcome)
+            }
+        };
+        let receipt = session.finish(outcome).await;
+        if let (Some(_), Some(shadow), Some(request)) = (&answer, shadow, handled) {
+            let actor = Actor::new(asker.unwrap_or_else(|| purpose.to_owned()));
+            self.start_shadow(shadow, &request, &receipt, actor, input.private)
+                .await;
+        }
+        Ok(ChatResult {
+            answer,
+            stopped_because,
+            receipt,
         })
+    }
+
+    /// Queues the route's shadow for a turn that was answered. The turn is
+    /// over and its answer stands, so a start that fails is only noted, and
+    /// never with the request: it's the owner's.
+    async fn start_shadow(
+        &self,
+        shadow: &str,
+        request: &str,
+        receipt: &Receipt,
+        requested_by: Actor,
+        private: bool,
+    ) {
+        let called: Vec<&str> = receipt
+            .tool_calls
+            .iter()
+            .map(|call| call.tool.as_str())
+            .collect();
+        let inputs = shadow_inputs(request, &receipt.run, &called);
+        if self.workflows.check_run(shadow, &inputs).await.is_err() {
+            eprintln!(
+                "note: the shadow {shadow} wasn't started for run {}: it doesn't take the \
+                 turn's inputs",
+                receipt.run
+            );
+            return;
+        }
+        let job = workflow_job(
+            shadow,
+            inputs,
+            SHADOW_PRIORITY,
+            requested_by,
+            private,
+            Some(("shadow", &receipt.run)),
+        );
+        let queue = StoreTransport(Arc::clone(&self.workflows.store));
+        if let Err(error) = queue.enqueue(job).await {
+            eprintln!(
+                "note: the shadow {shadow} wasn't started for run {}: {}",
+                receipt.run,
+                schema::bounded(&error.to_string())
+            );
+        }
     }
 
     async fn agent_named(&self, name: &str) -> Result<Agent, ToolFailure> {
@@ -569,6 +618,21 @@ impl Runtime {
             .definitions()
             .into_iter()
             .find(|definition| definition.name == name)
+    }
+}
+
+/// Why a turn that stopped has no answer, and how its run ended.
+fn stopped(stop: Stop) -> (String, Outcome) {
+    match stop {
+        Stop::Model(ModelStop::Budget(kind)) => (
+            format!("the run's {kind:?} limit was reached"),
+            Outcome::BudgetHit,
+        ),
+        Stop::Model(ModelStop::Failed(error)) => {
+            (schema::bounded(&error.to_string()), Outcome::ModelFailed)
+        }
+        Stop::Model(other) => (schema::bounded(&other.to_string()), Outcome::ModelFailed),
+        Stop::Setup(why) => (why, Outcome::ModelFailed),
     }
 }
 
@@ -613,19 +677,31 @@ struct Writing<'a> {
     max_output_tokens: u32,
 }
 
+/// What a route's shadow is given: the whole request, the chat's run, and
+/// the tools the turn called, in order.
+pub(crate) fn shadow_inputs(request: &str, run: &str, called: &[&str]) -> Value {
+    json!({ "request": request, "run": run, "called": called })
+}
+
 impl Turn<'_> {
+    /// Answers the turn. `handled` is set to the request the line ran on,
+    /// and left alone when it ran on none.
     async fn run(
         &self,
         session: &mut Session,
         profiles: &[(String, Agent)],
         writer: &Agent,
+        handled: &mut Option<String>,
     ) -> Result<String, Stop> {
         if profiles.is_empty() {
             return self.write(session, writer, &[], true).await;
         }
         let earlier = self.earlier();
         match self.follow_up(session, &earlier).await? {
-            FollowUp::Alone => self.handle(session, profiles, writer).await,
+            FollowUp::Alone => {
+                *handled = Some(self.asked.to_owned());
+                self.handle(session, profiles, writer).await
+            }
             FollowUp::Unclear => {
                 let extra = match self.writing.extra {
                     Some(extra) => format!("{extra}\n\n{ASK_WHICH}"),
@@ -648,6 +724,7 @@ impl Turn<'_> {
                     said: &said,
                     ..*self
                 };
+                *handled = Some(request.clone());
                 whole.handle(session, profiles, writer).await
             }
         }

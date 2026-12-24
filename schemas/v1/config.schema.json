@@ -579,6 +579,15 @@
           "description": "After a memory search, whether a choice says if what it found\nanswers the question: if not, it's searched once more in other\nwords, and a second miss stops the profile. A miss is marked, so the\nwriter doesn't make an answer of it. Off unless set.",
           "type": "boolean"
         },
+        "shadow": {
+          "description": "A workflow started after each answered chat turn, to try another way\nof handling it beside this one. Its inputs are `request` (the turn,\nor the whole request a follow-up makes), `run` (the chat's run) and\n`called` (the tools it called, in order). The turn never waits on it,\nand what it finds changes nothing in the answer.",
+          "maxLength": 64,
+          "minLength": 1,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "small_talk": {
           "default": true,
           "description": "Whether a turn may be answered without looking anything up, such as\na greeting.",

@@ -15,12 +15,35 @@ use events::{EventSink, MemorySink};
 use model::Catalog;
 use runtime::{Config, OnlyWhenAsked, Route, Runtime, SmallTalkUnless};
 use serde_json::{Value, json};
+use store::{Job, JobQueue, PageRequest, Store};
 use store_memory::MemoryStore;
 
 const NOTES: &str = "description: What's stored in memory.\nsystem_prompt: You look things up in memory.\ntools: [memory]\n";
 const JOBS: &str = "description: What the job queue ran.\nsystem_prompt: You read the queue.\ntools: [job_history]\n";
 const WRITER: &str =
     "description: Writes the answer.\nsystem_prompt: You write the answer.\ntools: []\n";
+
+/// A workflow that takes what a route gives its shadow.
+const BESIDE: &str = "description: Tries another way.
+inputs:
+  type: object
+  additionalProperties: false
+  required: [request, run, called]
+  properties:
+    request: { type: string, maxLength: 60 }
+    run: { type: string, maxLength: 64 }
+    called: { type: array, maxItems: 30, items: { type: string, maxLength: 128 } }
+steps:
+  - { type: tool, id: sum, tool: calculate, arguments: { expression: \"1 + 1\" } }
+output: \"{{steps.sum.result}}\"
+";
+/// A workflow that takes nothing.
+const OTHER: &str = "description: Takes nothing.
+inputs: { type: object, additionalProperties: false, properties: {} }
+steps:
+  - { type: tool, id: sum, tool: calculate, arguments: { expression: \"1 + 1\" } }
+output: \"{{steps.sum.result}}\"
+";
 
 #[derive(Clone, Default)]
 struct Recorded {
@@ -70,6 +93,8 @@ fn definitions(name: &str, agents: &[(&str, &str)]) -> PathBuf {
     for directory in ["agents", "workflows", "schedules"] {
         std::fs::create_dir_all(root.join(directory)).unwrap();
     }
+    std::fs::write(root.join("workflows/beside.yaml"), BESIDE).unwrap();
+    std::fs::write(root.join("workflows/other.yaml"), OTHER).unwrap();
     for (agent, body) in agents {
         std::fs::write(root.join("agents").join(format!("{agent}.yaml")), body).unwrap();
     }
@@ -89,11 +114,13 @@ fn route(profiles: &[&str]) -> Route {
         arguments_role: None,
         only_when_asked: Vec::new(),
         small_talk_unless: None,
+        shadow: None,
     }
 }
 
 struct Fixture {
     runtime: Runtime,
+    store: Arc<MemoryStore>,
     sink: Arc<MemorySink>,
     recorded: Recorded,
 }
@@ -139,8 +166,9 @@ async fn fixture_of(
          roles:\n  - {{name: picks, models: [c]}}\n"
     );
     let sink = Arc::new(MemorySink::new());
+    let store = Arc::new(MemoryStore::new(3));
     let runtime = Runtime::assemble(
-        Arc::new(MemoryStore::new(3)),
+        Arc::clone(&store) as Arc<dyn Store>,
         Arc::clone(&sink) as Arc<dyn EventSink>,
         Catalog::from_yaml(&yaml, |_| None).unwrap(),
         Config {
@@ -158,6 +186,7 @@ async fn fixture_of(
         .unwrap();
     Fixture {
         runtime,
+        store,
         sink,
         recorded,
     }
@@ -209,6 +238,11 @@ impl Fixture {
             .json()
             .await
             .unwrap()
+    }
+
+    async fn jobs(&self) -> Vec<Job> {
+        let page = PageRequest::new(10, 0).unwrap();
+        self.store.list_jobs(None, page).await.unwrap().items
     }
 
     fn seen(&self) -> Vec<Value> {
@@ -1169,4 +1203,108 @@ async fn agreeing_runs_only_what_the_assistant_offered() {
     .await;
     let reply = ran.converse(&asked(offered)).await;
     assert_eq!(tool_calls(&reply), ["memory"], "{reply}");
+}
+
+fn with_shadow() -> Route {
+    let mut route = with_follow_ups();
+    route.shadow = Some("beside".to_owned());
+    route
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answered_turn_starts_its_shadow_with_the_whole_request() {
+    let fixture = fixture(
+        "shadow",
+        with_shadow(),
+        vec![
+            follow_up("follow_up", "Look up otters in memory."),
+            choice("notes"),
+            json_reply(&json!({ "operation": "search", "query": "otters" })),
+            text("They hold hands."),
+        ],
+    )
+    .await;
+    let reply = fixture.converse(&which_animal("the first")).await;
+    assert_eq!(
+        reply["choices"][0]["message"]["content"], "They hold hands.",
+        "{reply}"
+    );
+    // The shadow made no call in the turn: it's a job of its own.
+    assert_eq!(fixture.seen().len(), 4);
+    let jobs = fixture.jobs().await;
+    assert_eq!(jobs.len(), 1, "{jobs:?}");
+    assert_eq!(jobs[0].payload["workflow"], "beside");
+    assert_eq!(
+        jobs[0].payload["inputs"],
+        json!({
+            "request": "Look up otters in memory.",
+            "run": reply["receipt"]["run"],
+            "called": ["memory"],
+        })
+    );
+    assert!(jobs[0].priority < 0, "{jobs:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_nothing_ran_on_or_that_the_shadow_wont_take_starts_none() {
+    let unclear = fixture(
+        "shadow-unclear",
+        with_shadow(),
+        vec![follow_up("unclear", ""), text("Which one?")],
+    )
+    .await;
+    unclear.converse(&which_animal("that")).await;
+    assert_eq!(unclear.jobs().await.len(), 0);
+
+    // Over the 60 characters the workflow takes: answered all the same.
+    let long = fixture(
+        "shadow-long",
+        with_shadow(),
+        vec![choice("small_talk"), text("Hello.")],
+    )
+    .await;
+    let reply = long.chat(&"hello ".repeat(20)).await;
+    assert_eq!(reply["answer"], "Hello.", "{reply}");
+    assert_eq!(long.jobs().await.len(), 0);
+
+    let off = fixture(
+        "shadow-off",
+        with_follow_ups(),
+        vec![choice("small_talk"), text("Hello.")],
+    )
+    .await;
+    off.chat("hello").await;
+    assert_eq!(off.jobs().await.len(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shadow_must_be_a_workflow_that_takes_a_turn() {
+    for (shadow, says) in [
+        ("missing", "no such file"),
+        ("other", "must take request, run and called"),
+    ] {
+        let mut route = with_shadow();
+        route.shadow = Some(shadow.to_owned());
+        let runtime = Runtime::assemble(
+            Arc::new(MemoryStore::new(3)),
+            Arc::new(MemorySink::new()),
+            Catalog::from_yaml("version: 1\nproviders: []\nmodels: []\n", |_| None).unwrap(),
+            Config {
+                front_door: Some(route),
+                ..Config::default()
+            },
+            &|_| None,
+        )
+        .unwrap();
+        let root = definitions(
+            &format!("shadow-{shadow}"),
+            &[("notes", NOTES), ("writer", WRITER)],
+        );
+        let error = runtime
+            .load_definitions(&root, chrono::Utc::now())
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(says), "{shadow}: {error}");
+    }
 }

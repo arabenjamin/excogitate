@@ -21,6 +21,7 @@ max_result_chars: 12000
 #   arguments_role: arguments
 #   only_when_asked:
 #     - {profile: web, asked: '\b(web|online|latest|search)\b', otherwise: notes}
+#   shadow: try-another-way   # a workflow started after each answered turn
 
 # The longest one workflow run may take, in seconds.
 workflow_time_limit_seconds: 1800
