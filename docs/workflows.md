@@ -314,6 +314,7 @@ front_door:
   profiles: [notes, jobs, web]   # agents; one to 24
   writer: writer                 # an agent with no tools
   max_calls: 3                   # tool calls per part, 1 to 6
+  follow_ups: true               # read a message beside the ones before it
   max_parts: 2                   # split a turn about several subjects; 1 to 4
   relevance: true                # check a memory search's results; retry once
   choice_role: choice            # roles in models.yaml; optional
@@ -323,7 +324,22 @@ front_door:
   small_talk_unless: {asked: '\b(search|memory|do we have)\b', otherwise: notes}
 ```
 
-A turn goes:
+**Follow-up.** The steps below see one request, never the conversation.
+With `follow_ups: true` (it's off unless set), a message with others
+before it is first read beside the newest eight, each cut to 3,000
+characters. A model says whether it stands `alone`; is a `follow_up`,
+such as "the second one" or a bare answer to a question, which it
+writes out as the whole request it makes; or is `unclear`. The line then
+runs on that request, and the writer gets the owner's words with what
+they were taken to mean. For `unclear`, nothing runs and the writer asks
+one question. The earlier messages are given as data, but an answer in
+them can quote a page, so code checks what comes back: a request that
+names an id, a path, a domain or a number that nobody said isn't used,
+and arguments are grounded in the messages themselves, never in the
+model's rewording. A reading that fails a check leaves the turn on the
+owner's own words. A first message makes no extra call.
+
+A turn then goes:
 
 0. **Split.** With `max_parts` over 1 (it's 1 unless set), a model first
    says whether the turn asks about more than one subject, and if so
@@ -385,7 +401,7 @@ No step is offered tools. Each choice uses the same pinned decision prompt,
 and its reply must be one of the names. The turn is one run, `chat`, and its
 trajectory records every choice (`choice`, with what was offered),
 arguments kept and dropped (`arguments`), and each rule that fired
-(`rule`: `default_route`, `split`, `invalid_choice`, `stored_first`,
+(`rule`: `default_route`, `follow_up`, `unclear`, `follow_up_refused`, `split`, `invalid_choice`, `stored_first`,
 `reads_only`, `retry`, `not_found`, `no_repeat`, `max_calls`), so a
 review sees why it went where it went. Its harness id covers the route,
 each profile's agent and the writer, so changing any of them is a new

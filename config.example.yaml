@@ -14,6 +14,7 @@ max_result_chars: 12000
 #   profiles: [notes, jobs, web]
 #   writer: writer
 #   max_calls: 3
+#   follow_ups: true
 #   max_parts: 2
 #   relevance: true
 #   choice_role: choice

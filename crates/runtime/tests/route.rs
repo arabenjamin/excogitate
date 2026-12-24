@@ -83,6 +83,7 @@ fn route(profiles: &[&str]) -> Route {
         small_talk: true,
         max_calls: 3,
         max_parts: 1,
+        follow_ups: false,
         relevance: false,
         choice_role: None,
         arguments_role: None,
@@ -188,6 +189,26 @@ impl Fixture {
         serde_json::from_str::<Value>(line.lines().next().unwrap()).unwrap()["result"]
             ["structuredContent"]
             .take()
+    }
+
+    /// The last of `messages`, asked with the others before it, as a chat
+    /// client sends a conversation: the reply, with its receipt.
+    async fn converse(&self, messages: &Value) -> Value {
+        const KEY: &str = "0123456789abcdef0123456789abcdef";
+        let router = self.runtime.http_router("test", "1", KEY).unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        reqwest::Client::new()
+            .post(format!("http://{address}/v1/chat/completions"))
+            .bearer_auth(KEY)
+            .json(&json!({ "model": "test", "messages": messages }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap()
     }
 
     fn seen(&self) -> Vec<Value> {
@@ -911,4 +932,203 @@ async fn two_searches_that_miss_stop_the_profile() {
         decisions.iter().any(|step| step["rule"] == "not_found"),
         "{decisions:?}"
     );
+}
+
+/// A route that reads follow-ups, and one call a turn.
+fn with_follow_ups() -> Route {
+    let mut route = route(&["notes"]);
+    route.follow_ups = true;
+    route.max_calls = 1;
+    route
+}
+
+fn which_animal(latest: &str) -> Value {
+    json!([
+        { "role": "user", "content": "Look an animal up in memory for me" },
+        { "role": "assistant", "content": "Which one: otters, or beavers?" },
+        { "role": "user", "content": latest },
+    ])
+}
+
+fn follow_up(kind: &str, request: &str) -> Value {
+    json_reply(&json!({ "kind": kind, "request": request }))
+}
+
+fn rules(decisions: &[Value]) -> Vec<&str> {
+    decisions
+        .iter()
+        .filter_map(|step| step["rule"].as_str())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_follow_up_runs_as_the_whole_request_it_makes() {
+    let fixture = fixture(
+        "follow-up",
+        with_follow_ups(),
+        vec![
+            follow_up("follow_up", "Look up otters in memory."),
+            choice("notes"),
+            json_reply(&json!({ "operation": "search", "query": "otters" })),
+            text("They hold hands."),
+        ],
+    )
+    .await;
+    let reply = fixture.converse(&which_animal("the first")).await;
+    assert_eq!(
+        reply["choices"][0]["message"]["content"], "They hold hands.",
+        "{reply}"
+    );
+    assert_eq!(tool_calls(&reply), ["memory"], "{reply}");
+    let seen = fixture.seen();
+    assert_eq!(seen.len(), 4, "{seen:?}");
+    // The first step reads the message beside the conversation.
+    let read = user_text(&seen[0]);
+    assert!(read.contains("Which one: otters, or beavers?"), "{read}");
+    assert!(read.contains("\"latest\":\"the first\""), "{read}");
+    // The line sees the request it makes, and never the conversation.
+    let chosen = user_text(&seen[1]);
+    assert!(
+        chosen.contains("User: Look up otters in memory."),
+        "{chosen}"
+    );
+    assert!(!chosen.contains("beavers"), "{chosen}");
+    assert!(
+        user_text(&seen[2]).contains("The owner asked: Look up otters in memory."),
+        "{:?}",
+        seen[2]
+    );
+    // The writer answers the owner's words, told what they were taken for.
+    let written = user_text(&seen[3]);
+    assert!(
+        written.contains("Question: the first\n(Taken to mean: Look up otters in memory.)"),
+        "{written}"
+    );
+    let decisions = fixture.decisions(&reply).await;
+    assert_eq!(rules(&decisions), ["follow_up"], "{decisions:?}");
+    assert_eq!(
+        decisions[0]["detail"],
+        "taken to mean: Look up otters in memory."
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_follow_ups_arguments_are_checked_against_what_was_said() {
+    let fixture = fixture(
+        "follow-up-grounded",
+        with_follow_ups(),
+        vec![
+            follow_up("follow_up", "Look up otters in memory, in the river notes."),
+            choice("notes"),
+            // Nobody said "river": the rewording alone doesn't ground it.
+            json_reply(&json!({ "operation": "search", "query": "otters", "id": "river", "title": "otters" })),
+            text("They hold hands."),
+        ],
+    )
+    .await;
+    let reply = fixture.converse(&which_animal("the first")).await;
+    let decisions = fixture.decisions(&reply).await;
+    let filled = decisions
+        .iter()
+        .find(|step| step["type"] == "arguments")
+        .unwrap();
+    let kept: Value = serde_json::from_str(filled["kept"].as_str().unwrap()).unwrap();
+    assert_eq!(kept.get("id"), None, "{filled}");
+    assert_eq!(kept["title"], "otters", "said earlier: {filled}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_follow_up_that_cant_be_told_runs_nothing_and_asks() {
+    let fixture = fixture(
+        "follow-up-unclear",
+        with_follow_ups(),
+        vec![follow_up("unclear", ""), text("Otters, or beavers?")],
+    )
+    .await;
+    let reply = fixture.converse(&which_animal("that one")).await;
+    assert_eq!(tool_calls(&reply), Vec::<String>::new(), "{reply}");
+    let seen = fixture.seen();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    let told = seen[1]["messages"][0]["content"].as_str().unwrap();
+    assert!(told.starts_with("You write the answer."), "{told}");
+    assert!(told.contains("Ask one short question"), "{told}");
+    let decisions = fixture.decisions(&reply).await;
+    assert_eq!(rules(&decisions), ["unclear"], "{decisions:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_that_stands_alone_or_a_bad_reading_runs_on_the_owners_words() {
+    let latest = "What do otters eat?";
+    for (name, read, fired) in [
+        ("alone", follow_up("alone", ""), Vec::new()),
+        // A request offered for one that stands alone isn't used.
+        (
+            "alone-reworded",
+            follow_up("alone", "Search for beavers."),
+            Vec::new(),
+        ),
+        (
+            "made-up",
+            follow_up("follow_up", "Look up note 41b7 in memory."),
+            vec!["follow_up_refused"],
+        ),
+        (
+            "empty",
+            follow_up("follow_up", " "),
+            vec!["follow_up_refused"],
+        ),
+        (
+            "too-long",
+            follow_up("follow_up", &"otters ".repeat(200)),
+            vec!["follow_up_refused"],
+        ),
+        ("not-json", text("Sure!"), vec!["follow_up_refused"]),
+    ] {
+        let fixture = fixture(
+            &format!("follow-up-{name}"),
+            with_follow_ups(),
+            vec![
+                read,
+                choice("notes"),
+                json_reply(&json!({ "operation": "search", "query": "otters" })),
+                text("Fish."),
+            ],
+        )
+        .await;
+        let reply = fixture.converse(&which_animal(latest)).await;
+        assert_eq!(tool_calls(&reply), ["memory"], "{name}: {reply}");
+        let seen = fixture.seen();
+        assert!(
+            user_text(&seen[1]).contains(&format!("User: {latest}")),
+            "{name}: {:?}",
+            seen[1]
+        );
+        let decisions = fixture.decisions(&reply).await;
+        assert_eq!(rules(&decisions), fired, "{name}: {decisions:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_first_message_or_a_route_without_follow_ups_reads_no_conversation() {
+    let mut off = with_follow_ups();
+    off.follow_ups = false;
+    let first = json!([{ "role": "user", "content": "What do otters eat?" }]);
+    for (name, route, messages) in [
+        ("first", with_follow_ups(), first),
+        ("off", off, which_animal("What do otters eat?")),
+    ] {
+        let fixture = fixture(
+            &format!("no-follow-up-{name}"),
+            route,
+            vec![
+                choice("notes"),
+                json_reply(&json!({ "operation": "search", "query": "otters" })),
+                text("Fish."),
+            ],
+        )
+        .await;
+        let reply = fixture.converse(&messages).await;
+        assert_eq!(tool_calls(&reply), ["memory"], "{name}: {reply}");
+        assert_eq!(fixture.seen().len(), 3, "{name}");
+    }
 }

@@ -537,6 +537,10 @@
             "null"
           ]
         },
+        "follow_ups": {
+          "description": "Whether a turn with earlier messages is first read beside them, and\none that leans on them (\"the second one\") is written out as a request\nthat stands on its own, which is what the line then runs on. When it\ncan't be told what one refers to, nothing runs and the writer asks.\nOff unless set: only the writer sees the conversation.",
+          "type": "boolean"
+        },
         "max_calls": {
           "default": 3,
           "description": "The most tool calls one turn makes.",

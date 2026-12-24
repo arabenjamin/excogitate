@@ -256,6 +256,13 @@ pub struct Route {
     #[serde(default = "max_parts_default")]
     #[schemars(range(min = 1, max = 4))]
     pub max_parts: u32,
+    /// Whether a turn with earlier messages is first read beside them, and
+    /// one that leans on them ("the second one") is written out as a request
+    /// that stands on its own, which is what the line then runs on. When it
+    /// can't be told what one refers to, nothing runs and the writer asks.
+    /// Off unless set: only the writer sees the conversation.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub follow_ups: bool,
     /// After a memory search, whether a choice says if what it found
     /// answers the question: if not, it's searched once more in other
     /// words, and a second miss stops the profile. A miss is marked, so the
@@ -295,6 +302,7 @@ impl Route {
             small_talk: small_talk_default(),
             max_calls: max_calls_default(),
             max_parts: max_parts_default(),
+            follow_ups: false,
             relevance: false,
             choice_role: None,
             arguments_role: None,
