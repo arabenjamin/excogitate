@@ -3,6 +3,24 @@
 All notable changes are listed here. The file is generated from the
 Conventional Commits by [git-cliff](https://git-cliff.org) (`cliff.toml`).
 
+## [0.45.0] - 2026-12-24
+
+### Added
+
+- **route:** `follow_ups: true` in `front_door`: a message with others
+  before it is first read beside them, and one that leans on them, such as
+  "the second one" or a bare answer to a question, is written out as a
+  request that stands on its own before the line runs. When it can't be
+  told what a message refers to, or it only agrees and nothing was offered,
+  nothing runs and the writer asks. Off unless set: only the writer sees
+  the conversation, as before. See
+  [the routed front door](docs/workflows.md#the-routed-front-door)
+
+### Changed
+
+- `runtime::Route` has a new public field, `follow_ups`, which code that
+  builds one field by field must set
+
 ## [0.44.0] - 2026-12-23
 
 ### Added
