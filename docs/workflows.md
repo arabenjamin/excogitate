@@ -335,6 +335,8 @@ they were taken to mean. For `unclear`, nothing runs and the writer asks
 one question. The earlier messages are given as data, but an answer in
 them can quote a page, so code checks what comes back: a request that
 names an id, a path, a domain or a number that nobody said isn't used,
+a message that only agrees ("ok, do it") is `unclear` unless the last
+answer asked something outside its quotes,
 and arguments are grounded in the messages themselves, never in the
 model's rewording. A reading that fails a check leaves the turn on the
 owner's own words. A first message makes no extra call.
