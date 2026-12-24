@@ -41,6 +41,9 @@ grouped by what failed:
   budget
 - model calls that failed after every fallback, and tools that failed or took
   too long
+- a workflow's own tool call that was refused, such as one whose arguments
+  the tool no longer takes. A model's refused call isn't sent: it's told why,
+  and can try again
 - what the server otherwise only prints, such as a request that failed inside
   or a schedule that couldn't fire
 

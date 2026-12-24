@@ -38,8 +38,21 @@ pub(crate) fn note(event: &Event, agent: impl FnOnce() -> String) {
         Step::Model {
             error: Some(error), ..
         } => (Severity::Warning, "model call failed", None, error),
-        // A refused call never ran: the model asked for something it may not
-        // have, and was told so.
+        // A workflow's own call has no model to try again.
+        Step::Tool {
+            tool,
+            status: CallStatus::Refused,
+            by_harness: true,
+            reply,
+            ..
+        } => (
+            Severity::Warning,
+            "tool call refused",
+            Some(tool),
+            reply.unwrap_or_default(),
+        ),
+        // Any other refused call was a model asking for something it may not
+        // have, and it was told so.
         Step::Tool {
             tool,
             status: status @ (CallStatus::Failed | CallStatus::TimedOut),
@@ -58,14 +71,30 @@ pub(crate) fn note(event: &Event, agent: impl FnOnce() -> String) {
                 reply.unwrap_or_default(),
             )
         }
-        Step::Ended { outcome, .. } => {
-            let (severity, kind) = match outcome {
-                Outcome::ModelFailed => (Severity::Error, "run ended: no model could answer"),
-                Outcome::ToolFailed => (Severity::Error, "run ended: a tool failed"),
-                Outcome::BudgetHit => (Severity::Warning, "run ended: a budget ran out"),
+        Step::Ended {
+            outcome,
+            budget_hit,
+            ..
+        } => {
+            let (severity, kind, why) = match outcome {
+                Outcome::ModelFailed => (
+                    Severity::Error,
+                    "run ended: no model could answer",
+                    "the reason is on this run's model calls that failed",
+                ),
+                Outcome::ToolFailed => (
+                    Severity::Error,
+                    "run ended: a tool failed",
+                    "the reason is on this run's tool call that failed or was refused",
+                ),
+                Outcome::BudgetHit => (Severity::Warning, "run ended: a budget ran out", ""),
                 Outcome::Answered | Outcome::Refused | Outcome::Direct => return,
             };
-            (severity, kind, None, String::new())
+            let why = budget_hit
+                .and_then(|budget| serde_json::to_value(budget).ok())
+                .and_then(|budget| budget.as_str().map(|name| format!("it used up its {name}")))
+                .unwrap_or_else(|| why.to_owned());
+            (severity, kind, None, why)
         }
         _ => return,
     };
@@ -140,6 +169,51 @@ mod tests {
 
     fn ended(outcome: &str) -> Step {
         step(json!({"type": "ended", "outcome": outcome, "budget_hit": null, "cost_usd_micros": 0}))
+    }
+
+    #[test]
+    fn a_workflows_refused_call_is_told_with_why_and_so_is_how_its_run_ended() {
+        let steps = [
+            step(
+                json!({"type": "tool", "index": 0, "tool": "read_page", "status": "refused",
+                "refusal": "arguments_invalid", "effect": "read", "by_harness": true,
+                "arguments": "{}", "reply": "/limit: 25 is over 8", "duration_ms": 0}),
+            ),
+            ended("tool_failed"),
+            step(
+                json!({"type": "ended", "outcome": "budget_hit", "budget_hit": "tool_calls",
+                "cost_usd_micros": 0}),
+            ),
+        ];
+        let sent = with_captured_events(|| {
+            for step in &steps {
+                note(&event(step), || "tool:search_jobs".to_owned());
+            }
+        });
+        let told: Vec<(&str, &str)> = sent
+            .iter()
+            .flat_map(|event| &event.exception.values)
+            .map(|exception| {
+                (
+                    exception.ty.as_str(),
+                    exception.value.as_deref().unwrap_or_default(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            told,
+            [
+                ("tool call refused: read_page", "/limit: 25 is over 8"),
+                (
+                    "run ended: a tool failed: tool:search_jobs",
+                    "the reason is on this run's tool call that failed or was refused"
+                ),
+                (
+                    "run ended: a budget ran out: tool:search_jobs",
+                    "it used up its tool_calls"
+                ),
+            ]
+        );
     }
 
     #[test]
