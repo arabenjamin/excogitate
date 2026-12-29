@@ -1,0 +1,659 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "lake",
+  "version": "1",
+  "description": "The data lake (docs/lake.md): appends from each source with its own key, document search for memory with the search key, and the read-only SQL tools over MCP with the tools key. Every key goes in x-lake-key."
+ },
+ "paths": {
+  "/health": {
+   "get": {
+    "operationId": "health",
+    "summary": "Whether the lake can read its catalog",
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "up",
+      "content": {
+       "text/plain": {
+        "schema": {
+         "const": "ok"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "the catalog can't be read",
+      "content": {
+       "text/plain": {
+        "schema": {
+         "type": "string"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/openapi.json": {
+   "get": {
+    "operationId": "openapi",
+    "summary": "This document",
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "done",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/search": {
+   "get": {
+    "operationId": "search",
+    "summary": "The document sections best matching the words (the search key)",
+    "security": [
+     {
+      "search": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "q",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "maxLength": 2000
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 50,
+       "default": 10
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "done",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "hits",
+          "by"
+         ],
+         "properties": {
+          "hits": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "required": [
+             "id",
+             "repo",
+             "path",
+             "section",
+             "text"
+            ],
+            "properties": {
+             "id": {
+              "type": "string"
+             },
+             "repo": {
+              "type": "string"
+             },
+             "path": {
+              "type": "string"
+             },
+             "url": {
+              "type": [
+               "string",
+               "null"
+              ]
+             },
+             "title": {
+              "type": [
+               "string",
+               "null"
+              ]
+             },
+             "status": {
+              "type": [
+               "string",
+               "null"
+              ]
+             },
+             "commit": {
+              "type": [
+               "string",
+               "null"
+              ]
+             },
+             "section": {
+              "type": "integer"
+             },
+             "heading": {
+              "type": [
+               "string",
+               "null"
+              ]
+             },
+             "text": {
+              "type": "string"
+             },
+             "score": {
+              "type": [
+               "number",
+               "null"
+              ]
+             },
+             "matched": {
+              "enum": [
+               "words",
+               "meaning",
+               "both"
+              ]
+             },
+             "similarity": {
+              "type": "number"
+             }
+            }
+           }
+          },
+          "by": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "the query isn't what the route takes",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "no key, or not the search key",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "the search failed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/item": {
+   "get": {
+    "operationId": "item",
+    "summary": "One section whole, or null (the search key)",
+    "security": [
+     {
+      "search": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "maxLength": 2000
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "done",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "item"
+         ],
+         "properties": {
+          "item": {
+           "oneOf": [
+            {
+             "type": "object",
+             "required": [
+              "id",
+              "repo",
+              "path",
+              "section",
+              "text"
+             ],
+             "properties": {
+              "id": {
+               "type": "string"
+              },
+              "repo": {
+               "type": "string"
+              },
+              "path": {
+               "type": "string"
+              },
+              "url": {
+               "type": [
+                "string",
+                "null"
+               ]
+              },
+              "title": {
+               "type": [
+                "string",
+                "null"
+               ]
+              },
+              "status": {
+               "type": [
+                "string",
+                "null"
+               ]
+              },
+              "commit": {
+               "type": [
+                "string",
+                "null"
+               ]
+              },
+              "section": {
+               "type": "integer"
+              },
+              "heading": {
+               "type": [
+                "string",
+                "null"
+               ]
+              },
+              "text": {
+               "type": "string"
+              },
+              "score": {
+               "type": [
+                "number",
+                "null"
+               ]
+              },
+              "matched": {
+               "enum": [
+                "words",
+                "meaning",
+                "both"
+               ]
+              },
+              "similarity": {
+               "type": "number"
+              }
+             }
+            },
+            {
+             "type": "null"
+            }
+           ]
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "the query isn't what the route takes",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "no key, or not the search key",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "the read failed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/append": {
+   "post": {
+    "operationId": "append",
+    "summary": "Rows for a raw table the source may append to (a source's key)",
+    "security": [
+     {
+      "source": []
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+         "table",
+         "rows"
+        ],
+        "properties": {
+         "table": {
+          "type": "string",
+          "maxLength": 200
+         },
+         "rows": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1000,
+          "items": {}
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "done",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "appended",
+          "table"
+         ],
+         "properties": {
+          "appended": {
+           "type": "integer",
+           "minimum": 0
+          },
+          "table": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "the body isn't what the route takes, or the rows don't fit the table",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "no key, or not a source's",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "the source may not append to that table",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "413": {
+      "description": "the body is over the route's limit (4 MiB)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "415": {
+      "description": "the body isn't JSON",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "the append failed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/mcp": {
+   "post": {
+    "operationId": "mcp",
+    "summary": "MCP (JSON-RPC 2.0): initialize, ping, tools/list, tools/call for tables, query and the deployment's own (the tools key)",
+    "security": [
+     {
+      "tools": []
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "jsonrpc",
+         "method"
+        ],
+        "properties": {
+         "jsonrpc": {
+          "const": "2.0"
+         },
+         "id": {
+          "type": [
+           "integer",
+           "string"
+          ]
+         },
+         "method": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "initialize, ping, tools/list or tools/call; a notification has no id. Another method is a JSON-RPC error (-32601)."
+         },
+         "params": {
+          "type": "object"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "a reply, or a JSON-RPC error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "jsonrpc",
+          "id"
+         ],
+         "properties": {
+          "jsonrpc": {
+           "const": "2.0"
+          },
+          "id": {},
+          "result": {
+           "type": "object"
+          },
+          "error": {
+           "type": "object",
+           "required": [
+            "code",
+            "message"
+           ],
+           "properties": {
+            "code": {
+             "type": "integer"
+            },
+            "message": {
+             "type": "string"
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "202": {
+      "description": "a notification, which has no reply",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "the body isn't a JSON-RPC message",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "no key, or not the tools key",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "413": {
+      "description": "the body is over the route's limit (64 KiB)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "415": {
+      "description": "the body isn't JSON",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "components": {
+  "securitySchemes": {
+   "search": {
+    "type": "apiKey",
+    "in": "header",
+    "name": "x-lake-key",
+    "description": "LAKE_SEARCH_KEY"
+   },
+   "source": {
+    "type": "apiKey",
+    "in": "header",
+    "name": "x-lake-key",
+    "description": "a source's LAKE_KEY_<NAME>"
+   },
+   "tools": {
+    "type": "apiKey",
+    "in": "header",
+    "name": "x-lake-key",
+    "description": "LAKE_KEY"
+   }
+  },
+  "schemas": {
+   "Error": {
+    "type": "object",
+    "required": [
+     "error"
+    ],
+    "properties": {
+     "error": {
+      "type": "string"
+     }
+    }
+   }
+  }
+ }
+}

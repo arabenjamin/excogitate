@@ -115,10 +115,22 @@ jobs:
         options: >-
           --health-cmd "cypher-shell -u neo4j -p conformance-only 'RETURN 1'"
           --health-interval 5s --health-timeout 10s --health-retries 30
+      # The data lake's catalog: each of its tests makes a database of its own.
+      postgres:
+        image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 10s --health-retries 30
     env:
       NEO4J_TEST_URI: bolt://localhost:7687
       NEO4J_TEST_PASSWORD: conformance-only
       NEO4J_TEST_REQUIRED: "1"
+      LAKE_TEST_PG: host=localhost port=5432
+      LAKE_TEST_REQUIRED: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install
@@ -129,7 +141,7 @@ jobs:
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-nextest@0.9.150
-      - name: DuckDB extensions for the store's tests
+      - name: DuckDB extensions for the store's and the lake's tests
         run: scripts/fetch_duckdb_extensions.sh
       - run: cargo nextest run --locked --workspace --all-features
       - name: Doctests (nextest skips them)

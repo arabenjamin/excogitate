@@ -103,6 +103,9 @@ pub enum RunError {
     /// The HTTP server can't be set up.
     #[error(transparent)]
     Http(#[from] crate::http::HttpError),
+    /// The data lake didn't start, or stopped.
+    #[error("the lake: {0}")]
+    Lake(String),
     /// The server didn't answer its health check.
     #[error("unhealthy: {0}")]
     Unhealthy(String),
@@ -399,6 +402,29 @@ pub async fn run_health(product: &str) -> Result<(), RunError> {
     } else {
         Err(RunError::Unhealthy(format!("{url}: {}", response.status())))
     }
+}
+
+/// Serves the data lake over HTTP until the process ends. It's a process of
+/// its own: it opens no store, and nothing starts it but its command.
+///
+/// # Errors
+///
+/// [`RunError::Lake`] when a setting is wrong, the lake doesn't open or its
+/// address can't be served.
+pub async fn run_lake(
+    product: &str,
+    tools: Vec<std::sync::Arc<dyn lake::LakeTool>>,
+) -> Result<(), RunError> {
+    let prefix = format!("{}_", product.to_uppercase());
+    let config =
+        lake::Config::from(&prefix, |name| std::env::var(name).ok()).map_err(RunError::Lake)?;
+    let bind = std::env::var(format!("{prefix}BIND"))
+        .ok()
+        .filter(|bind| !bind.trim().is_empty())
+        .unwrap_or_else(|| "127.0.0.1:8080".to_owned());
+    lake::serve(config, bind.trim(), tools)
+        .await
+        .map_err(RunError::Lake)
 }
 
 /// `/health` at a bind address, an any-address host asked on loopback. None

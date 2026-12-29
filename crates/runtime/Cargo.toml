@@ -23,6 +23,7 @@ faults = { path = "../faults" }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 getrandom = "0.4"
 harness = { path = "../harness" }
+lake = { path = "../lake" }
 mcp-remote = { path = "../mcp-remote" }
 memory = { path = "../memory" }
 model = { path = "../model" }

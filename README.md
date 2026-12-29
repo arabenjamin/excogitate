@@ -112,7 +112,8 @@ built: so far, [the store port](docs/store.md), [the model
 port](docs/models.md), [memory and retrieval](docs/memory.md), [dispatch](docs/dispatch.md),
 [the bundled tools](docs/tools.md), [MCP](docs/mcp.md), [the API](docs/api.md), [work](docs/work.md),
 [workflows](docs/workflows.md), [Harness²](docs/harness.md),
-[plugins](docs/plugins.md), [schemas](docs/schemas.md) and [metrics](docs/metrics.md).
+[plugins](docs/plugins.md), [the data lake](docs/lake.md), [schemas](docs/schemas.md) and
+[metrics](docs/metrics.md).
 
 ## Writing a plugin
 

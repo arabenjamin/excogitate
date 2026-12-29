@@ -57,15 +57,17 @@ are in the crate's top comment.
 
 **Extensions.** The store loads DuckDB's `fts` extension from a fixed directory
 and never downloads anything at runtime. `scripts/fetch_duckdb_extensions.sh`
-fetches it for tests, into `.cache/`.
+fetches it for tests, into `.cache/`, with the two [the lake](lake.md) needs,
+each pinned by SHA-256.
 
 **The library.** The crate links DuckDB's prebuilt shared library, which the
 build downloads. A binary needs `libduckdb.so` beside it at runtime.
 
 **Upgrading DuckDB.** A newer DuckDB can write a file an older one can't open.
 Before changing the pinned version, make an [export](#export-and-import) (or
-call `DuckDbStore::export` for DuckDB's own), and update the version in the
-fetch script (a test checks they match).
+call `DuckDbStore::export` for DuckDB's own), and update the version and
+the hashes in the fetch script (a test checks the version). The lake uses the
+same DuckDB, and its catalog has the same limit.
 
 **The event sink.** `DuckDbSink` keeps telemetry and trajectories in a file of
 its own, so they never compete with the store's writer. A small run index,

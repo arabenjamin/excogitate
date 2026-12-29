@@ -1,5 +1,5 @@
 # The runtime, and a test fixture that shares its build. Nothing is downloaded
-# when the image runs: the DuckDB library and extension are in it.
+# when the image runs: the DuckDB library and extensions are in it.
 FROM rust:1.99.1-trixie AS build
 WORKDIR /src
 COPY . .
@@ -28,7 +28,10 @@ ENV EXCOGITATE_DATA_DIR=/data \
     EXCOGITATE_EXTENSION_DIR=/opt/duckdb-extensions \
     EXCOGITATE_MODELS=/config/models.yaml \
     EXCOGITATE_CONFIG=/config/config.yaml \
-    EXCOGITATE_DEFINITIONS=/config/definitions
+    EXCOGITATE_DEFINITIONS=/config/definitions \
+    EXCOGITATE_LAKE_DATA=/data/lake \
+    EXCOGITATE_LAKE_TABLES=/config/lake/tables \
+    EXCOGITATE_LAKE_TRANSFORMS=/config/lake/transforms
 USER excogitate
 VOLUME /data
 # Asks /health at EXCOGITATE_BIND; with no bind set (stdio) it passes.

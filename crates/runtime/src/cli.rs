@@ -5,9 +5,12 @@
 use std::process::ExitCode;
 use std::sync::Arc;
 
+use lake::LakeTool;
 use plugin_api::Plugin;
 
-use crate::{RunError, run_connect, run_export, run_health, run_import, run_server, run_stdio};
+use crate::{
+    RunError, run_connect, run_export, run_health, run_import, run_lake, run_server, run_stdio,
+};
 
 /// What a binary is: the name that prefixes its settings, its version, and
 /// the plugins compiled into it.
@@ -22,6 +25,9 @@ pub struct Program {
     /// The plugins it was built with. `plugins.yaml` still decides what each
     /// may use.
     pub plugins: Vec<Arc<dyn Plugin>>,
+    /// The tools its data lake offers beside `tables` and `query`, when it's
+    /// run as one (`lake`).
+    pub lake_tools: Vec<Arc<dyn LakeTool>>,
 }
 
 impl Program {
@@ -33,6 +39,7 @@ impl Program {
             name,
             version,
             plugins: Vec::new(),
+            lake_tools: Vec::new(),
         }
     }
 
@@ -50,6 +57,13 @@ impl Program {
         self
     }
 
+    /// The same binary with these tools on its data lake as well.
+    #[must_use]
+    pub fn with_lake_tools(mut self, tools: impl IntoIterator<Item = Arc<dyn LakeTool>>) -> Self {
+        self.lake_tools.extend(tools);
+        self
+    }
+
     /// The line printed for `version`.
     #[must_use]
     pub fn banner(&self) -> String {
@@ -64,7 +78,8 @@ impl Program {
 
 /// Runs the command line: `serve` (MCP over stdio), `server` (HTTP, workers
 /// and the scheduler), `connect [url]`, `export <dir>`, `import <dir>`,
-/// `health` (the server's `/health`, for a container's health check),
+/// `lake` (the data lake, a process of its own), `health` (the server's
+/// `/health`, for a container's health check),
 /// `people …` and `keys …` (asking the running server), or `version`.
 pub async fn main(program: Program) -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -86,6 +101,7 @@ pub async fn main(program: Program) -> ExitCode {
         }
         ["serve"] => run_stdio(program.name, program.version, &program.plugins).await,
         ["server"] => run_server(program.name, program.version, &program.plugins).await,
+        ["lake"] => run_lake(program.name, program.lake_tools).await,
         ["health"] => run_health(program.name).await,
         ["connect"] => run_connect(program.name, None).await,
         ["connect", url] => run_connect(program.name, Some(url)).await,
@@ -115,7 +131,7 @@ pub async fn main(program: Program) -> ExitCode {
         }
         _ => {
             eprintln!(
-                "usage: {} [serve | server | connect [url] | export <dir> | import <dir> | health | people … | keys … | version]",
+                "usage: {} [serve | server | connect [url] | export <dir> | import <dir> | lake | health | people … | keys … | version]",
                 program.name
             );
             return ExitCode::from(2);
