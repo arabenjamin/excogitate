@@ -3,6 +3,44 @@
 All notable changes are listed here. The file is generated from the
 Conventional Commits by [git-cliff](https://git-cliff.org) (`cliff.toml`).
 
+## [0.47.0] - 2026-12-29
+
+### Added
+
+- **lake:** The data lake is part of the core: DuckLake on a Postgres catalog,
+  with rows appended by keyed sources, tables rebuilt from them by SQL,
+  housekeeping, document search and read-only SQL over MCP. It's off unless
+  it's run, with the new `lake` command, as a process of its own. A binary can
+  add tools to it with `Program::with_lake_tools`. See
+  [the data lake](docs/lake.md)
+
+### Changed
+
+- The image is about 114 MB bigger: it carries the lake's DuckDB extensions,
+  `ducklake` and `postgres_scanner`
+- `scripts/fetch_duckdb_extensions.sh` fetches those two as well, and pins
+  every extension by SHA-256
+
+## [0.46.0] - 2026-12-24
+
+### Added
+
+- **route:** `shadow` in `front_door` names a workflow to start after a chat
+  turn is answered, to try another way of handling it beside this one. The
+  answer never waits for it or changes with it. Off unless set. See
+  [the routed front door](docs/workflows.md#the-routed-front-door)
+
+### Changed
+
+- `runtime::Route` has a new public field, `shadow`, which code that builds
+  one field by field must set
+
+### Fixed
+
+- **runtime:** A workflow's refused tool call reaches the error tracker, with
+  the reason it was refused, and a run that ended badly says which limit it
+  used up or where its reason is
+
 ## [0.45.0] - 2026-12-24
 
 ### Added
