@@ -3,7 +3,8 @@
 //! typed reply, and neither is trusted: what they cite is checked in code.
 
 use model::{
-    Capability, ChatRequest, Gateway, Message, RoutePolicy, StructuredError, generate_structured,
+    Capability, ChatRequest, FailedAttempt, Gateway, GatewayError, Message, ModelError,
+    RoutePolicy, StructuredError, generate_structured,
 };
 use protocol::DataClass;
 use schemars::JsonSchema;
@@ -275,6 +276,64 @@ impl Brief<'_> {
     }
 }
 
+fn all_empty(tried: &[FailedAttempt]) -> bool {
+    !tried.is_empty()
+        && tried
+            .iter()
+            .all(|attempt| matches!(attempt.error, ModelError::Empty { .. }))
+}
+
+/// The second call's error, charged for both calls.
+fn both(first: GatewayError, second: StructuredError) -> StructuredError {
+    let before = first.cost_usd_micros();
+    match (first, second) {
+        (GatewayError::Failed(mut tried), StructuredError::Gateway(GatewayError::Failed(more))) => {
+            tried.extend(more);
+            GatewayError::Failed(tried).into()
+        }
+        (first, StructuredError::Gateway(GatewayError::NoRoute(_))) => first.into(),
+        (
+            _,
+            StructuredError::RepairFailed {
+                first,
+                error,
+                cost_usd_micros,
+            },
+        ) => StructuredError::RepairFailed {
+            first,
+            error,
+            cost_usd_micros: cost_usd_micros.saturating_add(before),
+        },
+        (
+            _,
+            StructuredError::Refused {
+                first,
+                repair,
+                cost_usd_micros,
+            },
+        ) => StructuredError::Refused {
+            first,
+            repair,
+            cost_usd_micros: cost_usd_micros.saturating_add(before),
+        },
+        (_, second) => second,
+    }
+}
+
+/// What the editor is told when nothing in its last answer could be tried.
+fn wrong_block(wrong: Option<&str>) -> String {
+    wrong.map_or_else(String::new, |wrong| {
+        block(
+            "WHY YOUR LAST ANSWER COULDN'T BE USED",
+            &format!(
+                "{wrong}\nAnswer again, whole, with that put right. In a citation, `run` is the \
+                 letter R alone, `step` is the number after it, and `quote` is copied from that \
+                 step. If run R shows nothing to fix, return the current version unchanged."
+            ),
+        )
+    })
+}
+
 impl Judges<'_> {
     pub(crate) async fn ask<T: JsonSchema + serde::de::DeserializeOwned>(
         &self,
@@ -284,7 +343,7 @@ impl Judges<'_> {
         budget_usd_micros: u64,
         only_model: Option<&str>,
     ) -> Result<Judged<T>, StructuredError> {
-        let policy = RoutePolicy {
+        let mut policy = RoutePolicy {
             capabilities: vec![Capability::Investigative],
             data_class: DataClass::Private,
             purpose: PURPOSE.to_owned(),
@@ -302,15 +361,31 @@ impl Judges<'_> {
             temperature: None,
             response_schema: None,
         };
-        let reply = generate_structured::<T>(self.gateway, &policy, request, name).await?;
+        let first = generate_structured::<T>(self.gateway, &policy, request.clone(), name).await;
+        let (reply, before) = match first {
+            Ok(reply) => (reply, 0),
+            // Often one model alone may judge, so there is no next one to try
+            // when it answers nothing: it's asked once more.
+            Err(StructuredError::Gateway(GatewayError::Failed(tried))) if all_empty(&tried) => {
+                let empty = GatewayError::Failed(tried);
+                let before = empty.cost_usd_micros();
+                policy.budget_usd_micros = Some(budget_usd_micros.saturating_sub(before));
+                match generate_structured::<T>(self.gateway, &policy, request, name).await {
+                    Ok(reply) => (reply, before),
+                    Err(again) => return Err(both(empty, again)),
+                }
+            }
+            Err(error) => return Err(error),
+        };
         Ok(Judged {
             value: reply.value,
-            cost_usd_micros: reply.total_cost_usd_micros,
+            cost_usd_micros: reply.total_cost_usd_micros.saturating_add(before),
             model: reply.completion.model,
         })
     }
 
-    /// The editor's two candidates.
+    /// The editor's two candidates. `wrong` says why its last answer couldn't
+    /// be used, when it's asked again.
     ///
     /// # Errors
     ///
@@ -319,15 +394,18 @@ impl Judges<'_> {
         &self,
         brief: &Brief<'_>,
         reference: &Rendered,
+        wrong: Option<&str>,
         budget_usd_micros: u64,
     ) -> Result<Judged<EditorReply>, StructuredError> {
         let mut user = brief.blocks();
         user.push_str(&reference.block());
+        user.push_str(&wrong_block(wrong));
         self.ask(EDITOR, user, "harness_editor", budget_usd_micros, None)
             .await
     }
 
-    /// The editor's two candidate changes to a workflow.
+    /// The editor's two candidate changes to a workflow, `wrong` as for
+    /// [`edit`](Self::edit).
     ///
     /// # Errors
     ///
@@ -336,10 +414,12 @@ impl Judges<'_> {
         &self,
         brief: &Brief<'_>,
         reference: &Rendered,
+        wrong: Option<&str>,
         budget_usd_micros: u64,
     ) -> Result<Judged<WorkflowEditorReply>, StructuredError> {
         let mut user = brief.blocks();
         user.push_str(&reference.block());
+        user.push_str(&wrong_block(wrong));
         self.ask(
             EDITOR_WORKFLOW,
             user,

@@ -82,6 +82,38 @@ pub struct Recent {
     pub runs: Vec<Trajectory>,
 }
 
+/// Runs an attempt makes at the least: the one it learns from, and one of a
+/// candidate.
+const LEAST_PROBES: u64 = 2;
+
+/// Why an attempt on `recent`'s agent would run out of money before a judge
+/// saw it, if it would: its usual run costs too much for `most`, in millionths
+/// of a dollar, to cover the probes. 0 is no limit to compare with.
+#[must_use]
+pub fn too_dear(recent: &Recent, most: u64) -> Option<String> {
+    let mut costs: Vec<u64> = recent
+        .runs
+        .iter()
+        .filter_map(|run| {
+            run.steps.iter().rev().find_map(|timed| match timed.step {
+                Step::Ended {
+                    cost_usd_micros, ..
+                } => Some(cost_usd_micros),
+                _ => None,
+            })
+        })
+        .collect();
+    costs.sort_unstable();
+    let usual = *costs.get(costs.len() / 2)?;
+    (most > 0 && usual.saturating_mul(LEAST_PROBES) >= most).then(|| {
+        format!(
+            "{}: its usual run costs {usual} millionths of a dollar, too much for the {most} an \
+             attempt may spend",
+            recent.agent
+        )
+    })
+}
+
 /// The agent picked, and why.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -588,6 +620,27 @@ mod tests {
         };
         assert!(line.contains("2 private runs"), "{line}");
         assert!(!line.contains("secret"), "{line}");
+    }
+
+    #[test]
+    fn an_agent_whose_runs_cost_too_much_to_probe_is_named() {
+        let costing = |cost: u64| {
+            let mut made = run("Why?", None, Outcome::Answered);
+            for timed in &mut made.steps {
+                if let Step::Ended {
+                    cost_usd_micros, ..
+                } = &mut timed.step
+                {
+                    *cost_usd_micros = cost;
+                }
+            }
+            made
+        };
+        let agent = recent("dear", vec![costing(30), costing(40), costing(0)]);
+        assert!(too_dear(&agent, 50).unwrap().contains("dear"));
+        assert_eq!(too_dear(&agent, 61), None);
+        assert_eq!(too_dear(&agent, 0), None, "no limit is set");
+        assert_eq!(too_dear(&recent("new", Vec::new()), 50), None);
     }
 
     #[test]

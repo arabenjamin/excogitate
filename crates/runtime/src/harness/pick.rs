@@ -308,9 +308,14 @@ impl Runtime {
         for definition in agents {
             let name = definition.key.name;
             names.insert(name.clone());
-            match self.resting(&name, &tried).await? {
+            if let Some(why) = self.resting(&name, &tried).await? {
+                skipped.push(why);
+                continue;
+            }
+            let recent = self.recent_runs(&name).await?;
+            match harness::too_dear(&recent, self.config.harness.judge_usd_micros) {
                 Some(why) => skipped.push(why),
-                None => own.push(evidence(&self.recent_runs(&name).await?, &marked, &flagged)),
+                None => own.push(evidence(&recent, &marked, &flagged)),
             }
         }
         let routed = self

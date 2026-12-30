@@ -370,7 +370,11 @@ pub struct Adoption {
 impl Candidate {
     fn drafted(label: &str, kind: Kind, draft: Draft, agent: &Agent) -> Self {
         Self {
-            system_prompt: draft.system_prompt,
+            system_prompt: if says_unchanged(&draft.system_prompt) {
+                agent.system_prompt.clone()
+            } else {
+                draft.system_prompt
+            },
             skills: draft.skills.unwrap_or_else(|| agent.skills.clone()),
             guardrails: draft.guardrails.unwrap_or_else(|| agent.guardrails.clone()),
             ..Self::empty(label, kind, draft.change, draft.cites)
@@ -442,6 +446,18 @@ impl Candidate {
     }
 }
 
+/// Why a candidate that is the agent or workflow as it is isn't tried.
+const CHANGES_NOTHING: &str = "it changes nothing";
+
+/// Whether an editor wrote a word for the current instructions in place of
+/// them, as some do. Taken as written, it would be the agent's whole prompt.
+fn says_unchanged(text: &str) -> bool {
+    let word = text
+        .trim_matches(|c: char| !c.is_alphanumeric())
+        .to_lowercase();
+    matches!(word.as_str(), "keep" | "unchanged" | "same" | "no change")
+}
+
 /// `first`'s items, then those of `second` with a name not taken.
 fn union<T: Clone>(first: &[T], second: &[T], name: impl Fn(&T) -> &str) -> Vec<T> {
     let mut all = first.to_vec();
@@ -467,6 +483,26 @@ pub(crate) enum Base {
 }
 
 impl Attempt {
+    /// Why the code refused each candidate, for the editor to put right. None if there's nothing for it to: they
+    /// changed nothing, or passed and then couldn't be run.
+    pub(crate) fn refused(&mut self) -> Option<String> {
+        let refused: Vec<String> = self
+            .candidates
+            .iter()
+            .filter_map(|c| Some((c, c.refused.as_deref()?)))
+            .filter(|(_, why)| *why != CHANGES_NOTHING)
+            .map(|(c, why)| format!("{}: {why}", c.label))
+            .collect();
+        if refused.is_empty() || self.candidates.iter().any(|c| c.refused.is_none()) {
+            return None;
+        }
+        let refused = refused.join("\n");
+        self.problem(format!(
+            "the editor's first answer couldn't be tried, so it was asked again: {refused}"
+        ));
+        Some(refused)
+    }
+
     /// An attempt stopped before it could finish, such as by its time
     /// limit, so that it's kept all the same.
     #[must_use]
@@ -767,6 +803,22 @@ impl Loop<'_> {
             .saturating_sub(attempt.cost_usd_micros)
     }
 
+    /// Whether the run the attempt learns from spent all an attempt may, so
+    /// no judge can be paid. Said on the attempt: without it, every model is
+    /// refused for reasons that aren't the cause.
+    pub(crate) fn nothing_left(&self, attempt: &mut Attempt) -> bool {
+        let most = self.settings.judge_usd_micros;
+        let spent = most > 0 && self.judge_money(attempt) == 0;
+        if spent {
+            attempt.problem(format!(
+                "the run it learns from cost {} millionths of a dollar and an attempt may \
+                 spend {most}, so no judge was asked",
+                attempt.cost_usd_micros
+            ));
+        }
+        spent
+    }
+
     /// Runs one attempt. It always returns one, and a failure says why.
     pub async fn improve(&self, request: Request) -> Attempt {
         match request.target {
@@ -824,24 +876,47 @@ impl Loop<'_> {
             lessons: &lessons,
             part,
         };
-        let money = self.judge_money(&attempt);
-        let edited = match self.judges.edit(&brief, &reference, money).await {
-            Ok(edited) => edited,
-            Err(error) => {
-                attempt.spend(error.cost_usd_micros());
-                attempt.problem(format!("the editor: {error}"));
-                return attempt.end(Status::Failed);
+        if self.nothing_left(&mut attempt) {
+            return attempt.end(Status::Failed);
+        }
+        let base = Base::Agent(agent.clone());
+        let mut wrong: Option<String> = None;
+        let runs = loop {
+            let money = self.judge_money(&attempt);
+            let edited = match self
+                .judges
+                .edit(&brief, &reference, wrong.as_deref(), money)
+                .await
+            {
+                Ok(edited) => edited,
+                Err(error) => {
+                    attempt.spend(error.cost_usd_micros());
+                    attempt.problem(format!("the editor: {error}"));
+                    // Asked again, its first answer still stands as refused.
+                    return attempt.end(if wrong.is_some() {
+                        Status::Kept
+                    } else {
+                        Status::Failed
+                    });
+                }
+            };
+            attempt.spend(edited.cost_usd_micros);
+            attempt.candidates.clear();
+            let candidates = [
+                Candidate::drafted("A", Kind::Invariant, edited.value.invariant, &agent),
+                Candidate::drafted("B", Kind::Domain, edited.value.domain, &agent),
+            ];
+            let runs = self
+                .try_all(&mut attempt, &base, candidates, reference.clone())
+                .await;
+            if runs.len() > 1 || wrong.is_some() {
+                break runs;
+            }
+            wrong = attempt.refused();
+            if wrong.is_none() {
+                break runs;
             }
         };
-        attempt.spend(edited.cost_usd_micros);
-        let base = Base::Agent(agent.clone());
-        let candidates = [
-            Candidate::drafted("A", Kind::Invariant, edited.value.invariant, &agent),
-            Candidate::drafted("B", Kind::Domain, edited.value.domain, &agent),
-        ];
-        let runs = self
-            .try_all(&mut attempt, &base, candidates, reference)
-            .await;
         if runs.len() == 1 {
             attempt.problem("no candidate could be tried");
             return attempt.end(Status::Kept);
@@ -982,7 +1057,7 @@ impl Loop<'_> {
         routed: bool,
     ) -> Option<String> {
         if candidate.changes_nothing(base) {
-            return Some("it changes nothing".to_owned());
+            return Some(CHANGES_NOTHING.to_owned());
         }
         if let Some(why) = self.unusable(base, candidate, task, routed).await {
             return Some(why);
@@ -993,8 +1068,8 @@ impl Loop<'_> {
         }
         let mut held = Vec::new();
         for cite in std::mem::take(&mut candidate.cites) {
-            match cite.check(&[reference]) {
-                Ok(()) => held.push(cite),
+            match cite.settle(&[reference]) {
+                Ok(settled) => held.push(settled),
                 Err(why) => candidate.dropped.push(schema::bounded(&why)),
             }
         }

@@ -36,16 +36,32 @@ pub fn check_instructions(candidate: &str, current: &str, task: &str) -> Result<
             new - old
         ));
     }
-    leaks("the instructions contain", candidate, task)
+    leaks("the instructions contain", candidate, current, task)
+}
+
+/// The block lines `text` has or speaks of, each to its first word, such as
+/// `===== BEGIN LESSON`.
+fn blocks(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for edge in ["===== BEGIN", "===== END"] {
+        for rest in text.split(edge).skip(1) {
+            let name = rest.split_whitespace().next().unwrap_or_default();
+            found.push(format!("{edge} {name}"));
+        }
+    }
+    found
 }
 
 /// Why `text` can't go into an agent, if it can't: it holds the judge's input
 /// or the task it was tested on. `what` names it, with its verb, such as
-/// "the instructions contain".
-pub(crate) fn leaks(what: &str, text: &str, task: &str) -> Result<(), String> {
+/// "the instructions contain", and `current` is what it would replace.
+pub(crate) fn leaks(what: &str, text: &str, current: &str, task: &str) -> Result<(), String> {
     // A judge that pastes its own input into the agent leaks the test into
-    // every later run.
-    if text.contains("===== BEGIN") || text.contains("===== END") {
+    // every later run. A block the current text already speaks of is the
+    // agent's own: one told to read what's between `===== BEGIN LESSON` and
+    // its end could otherwise never be improved.
+    let own = blocks(current);
+    if blocks(text).iter().any(|block| !own.contains(block)) {
         return Err(format!("{what} the judge's input"));
     }
     let task = squeeze(task);
@@ -122,7 +138,12 @@ pub fn check_harness(candidate: &Agent, current: &Agent, task: &str) -> Result<(
             skill.unless.as_deref().unwrap_or(""),
             skill.instructions
         );
-        leaks(&format!("the skill {} contains", skill.name), &text, task)?;
+        leaks(
+            &format!("the skill {} contains", skill.name),
+            &text,
+            &current.system_prompt,
+            task,
+        )?;
     }
     if let Some(dropped) = current
         .guardrails
@@ -150,6 +171,7 @@ pub fn check_harness(candidate: &Agent, current: &Agent, task: &str) -> Result<(
         leaks(
             &format!("the guardrail {} contains", added.name),
             &text,
+            &current.system_prompt,
             task,
         )?;
     }
@@ -184,6 +206,15 @@ mod tests {
         ] {
             assert!(check_instructions(bad, "You help.", TASK).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_block_the_agent_already_speaks_of_is_its_own() {
+        let current = "The lesson is between ===== BEGIN LESSON and ===== END LESSON.";
+        let edit = format!("{current} Read all of it first.");
+        assert_eq!(check_instructions(&edit, current, TASK), Ok(()));
+        let pasted = format!("{edit}\n===== BEGIN RUN R =====");
+        assert!(check_instructions(&pasted, current, TASK).is_err());
     }
 
     fn agent(value: serde_json::Value) -> Agent {

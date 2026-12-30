@@ -209,7 +209,7 @@ pub fn check_workflow_edit(
             continue;
         }
         let what = format!("step {} contains", step.id());
-        leaks(&what, text, task)?;
+        leaks(&what, text, before, task)?;
         holds_a_value(&what, text, &inputs)?;
         // An edit that stops using an input answers the test case, whatever
         // it's asked later.
@@ -441,28 +441,51 @@ impl Loop<'_> {
             lessons: &lessons,
             part: None,
         };
-        let money = self.judge_money(&attempt);
-        let edited = match self.judges.edit_workflow(&brief, &reference, money).await {
-            Ok(edited) => edited,
-            Err(error) => {
-                attempt.spend(error.cost_usd_micros());
-                attempt.problem(format!("the editor: {error}"));
-                return attempt.end(Status::Failed);
-            }
-        };
-        attempt.spend(edited.cost_usd_micros);
-        let candidates = [
-            Candidate::edits("A", Kind::Invariant, edited.value.invariant),
-            Candidate::edits("B", Kind::Domain, edited.value.domain),
-        ];
+        if self.nothing_left(&mut attempt) {
+            return attempt.end(Status::Failed);
+        }
         let base = Base::Workflow {
             workflow,
             inputs,
             reads,
         };
-        let runs = self
-            .try_all(&mut attempt, &base, candidates, reference)
-            .await;
+        let mut wrong: Option<String> = None;
+        let runs = loop {
+            let money = self.judge_money(&attempt);
+            let edited = match self
+                .judges
+                .edit_workflow(&brief, &reference, wrong.as_deref(), money)
+                .await
+            {
+                Ok(edited) => edited,
+                Err(error) => {
+                    attempt.spend(error.cost_usd_micros());
+                    attempt.problem(format!("the editor: {error}"));
+                    // Asked again, its first answer still stands as refused.
+                    return attempt.end(if wrong.is_some() {
+                        Status::Kept
+                    } else {
+                        Status::Failed
+                    });
+                }
+            };
+            attempt.spend(edited.cost_usd_micros);
+            attempt.candidates.clear();
+            let candidates = [
+                Candidate::edits("A", Kind::Invariant, edited.value.invariant),
+                Candidate::edits("B", Kind::Domain, edited.value.domain),
+            ];
+            let runs = self
+                .try_all(&mut attempt, &base, candidates, reference.clone())
+                .await;
+            if runs.len() > 1 || wrong.is_some() {
+                break runs;
+            }
+            wrong = attempt.refused();
+            if wrong.is_none() {
+                break runs;
+            }
+        };
         if runs.len() == 1 {
             attempt.problem("no candidate could be tried");
             return attempt.end(Status::Kept);

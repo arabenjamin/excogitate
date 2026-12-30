@@ -302,6 +302,49 @@ async fn a_candidate_without_evidence_from_the_reference_is_never_run() {
 }
 
 #[tokio::test]
+async fn an_editor_whose_answer_cant_be_used_is_told_why_and_asked_once_more() {
+    let setup = setup(vec![
+        say("I don't know."),
+        editor(LOOK_FIRST, &json!([]), "You help."),
+        editor(LOOK_FIRST, &cite_reference(), "keep"),
+        look(),
+        say("The answer is 42."),
+        composer(&json!([mitigated("A")]), "adopt", Some("A")),
+    ])
+    .await;
+    let attempt = attempt(&setup).await;
+    assert_eq!(attempt.status, Status::Supported, "{:?}", attempt.problems);
+    assert_eq!(attempt.chosen.as_deref(), Some("A"));
+    // Only the second answer's candidates are kept, and why is.
+    assert_eq!(attempt.candidates.len(), 2);
+    assert_eq!(
+        attempt.candidates[1].refused.as_deref(),
+        Some("it changes nothing"),
+        "a word for the current instructions is them"
+    );
+    assert!(
+        attempt.problems[0].contains("A: it cites no step of run R"),
+        "{:?}",
+        attempt.problems
+    );
+}
+
+#[tokio::test]
+async fn a_judge_that_answers_nothing_is_asked_once_more() {
+    let setup = setup(vec![
+        say("I don't know."),
+        say(""),
+        editor(LOOK_FIRST, &cite_reference(), "You help."),
+        look(),
+        say("The answer is 42."),
+        composer(&json!([mitigated("A")]), "adopt", Some("A")),
+    ])
+    .await;
+    let first = attempt(&setup).await;
+    assert_eq!(first.status, Status::Supported, "{:?}", first.problems);
+}
+
+#[tokio::test]
 async fn the_editor_pasting_the_task_in_is_refused() {
     let pasted = format!("You help.\n{TASK}");
     let setup = setup(vec![

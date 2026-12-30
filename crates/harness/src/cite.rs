@@ -8,6 +8,11 @@ use crate::render::Rendered;
 
 /// The shortest quote accepted, in characters. Shorter ones match by chance.
 const MIN_QUOTE_CHARS: usize = 8;
+/// The shortest quote looked for in the run's other steps, when the step
+/// named doesn't have it.
+const MIN_MOVED_CHARS: usize = 20;
+/// How much of a quote that isn't there the refusal shows.
+const SHOWN_QUOTE_CHARS: usize = 80;
 
 /// A step in a run, and the words in it that show something.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -29,56 +34,99 @@ fn squeeze(text: &str) -> String {
 }
 
 impl Cite {
-    /// The run's label. Steps are shown as `[R3]`, so a judge that writes the
-    /// run as `R3` for step 3 means run `R`; the quote is still checked.
-    fn label(&self) -> &str {
-        let digits = self.step.to_string();
-        match self.run.strip_suffix(digits.as_str()) {
-            Some(label) if !label.is_empty() && !label.ends_with(|c: char| c.is_ascii_digit()) => {
-                label
-            }
-            _ => &self.run,
+    /// The run it names, and the step its label gives if it gives one. Steps
+    /// are shown as `[R3]`, and judges copy that in many ways (`R3`, `[R3:`,
+    /// `R3,`), so the punctuation around a label is not part of it.
+    fn named<'a>(&self, runs: &[&'a Rendered]) -> Option<(&'a Rendered, Option<u32>)> {
+        let given = self.run.trim_matches(|c: char| !c.is_alphanumeric());
+        if let Some(run) = runs.iter().find(|run| run.label == given) {
+            return Some((run, None));
+        }
+        let label = given.trim_end_matches(|c: char| c.is_ascii_digit());
+        let digits = given.strip_prefix(label).unwrap_or_default();
+        let step = digits.parse().ok();
+        match (runs.iter().find(|run| run.label == label), runs) {
+            (Some(run), _) if step.is_some() => Some((run, step)),
+            // Shown one run, a judge can only mean that one.
+            (_, [only]) => Some((only, step)),
+            _ => None,
         }
     }
 
-    /// Checks that the quote is in the step it names.
+    /// The citation as the runs bear it out: its run by its label, and the
+    /// step that has the quote. The quote is the evidence, so a judge that
+    /// miscounts its step is put right, if the quote is long enough not to be
+    /// there by chance.
+    ///
+    /// # Errors
+    ///
+    /// Why it isn't evidence, in a sentence.
+    pub fn settle(&self, runs: &[&Rendered]) -> Result<Self, String> {
+        let (run, joined) = self
+            .named(runs)
+            .ok_or_else(|| format!("there is no run {}", self.run))?;
+        let label = &run.label;
+        let quote = squeeze(&self.quote);
+        let length = quote.chars().count();
+        if length < MIN_QUOTE_CHARS {
+            return Err(format!(
+                "a quote must be at least {MIN_QUOTE_CHARS} characters"
+            ));
+        }
+        let says = |step: u32| {
+            let at = usize::try_from(step).unwrap_or(usize::MAX);
+            run.behavior.get(at) == Some(&true)
+                && run
+                    .steps
+                    .get(at)
+                    .is_some_and(|text| squeeze(text).contains(&quote))
+        };
+        let settled = |step: u32| Self {
+            run: label.clone(),
+            step,
+            quote: self.quote.clone(),
+        };
+        if let Some(step) = [Some(self.step), joined]
+            .into_iter()
+            .flatten()
+            .find(|step| says(*step))
+        {
+            return Ok(settled(step));
+        }
+        if length >= MIN_MOVED_CHARS {
+            let steps = u32::try_from(run.steps.len()).unwrap_or(u32::MAX);
+            if let Some(step) = (0..steps).find(|step| says(*step)) {
+                return Ok(settled(step));
+            }
+        }
+        let at = usize::try_from(self.step).unwrap_or(usize::MAX);
+        Err(match run.behavior.get(at) {
+            None => format!("run {label} has no step {}", self.step),
+            Some(false) => format!(
+                "step {label}{} is what the run was given, not what it did",
+                self.step
+            ),
+            Some(true) => {
+                let shown: String = quote.chars().take(SHOWN_QUOTE_CHARS).collect();
+                format!("step {label}{} doesn't say that: {shown}", self.step)
+            }
+        })
+    }
+
+    /// Checks that the quote is in the run it names.
     ///
     /// # Errors
     ///
     /// Why it isn't evidence, in a sentence.
     pub fn check(&self, runs: &[&Rendered]) -> Result<(), String> {
-        let label = self.label();
-        let run = runs
-            .iter()
-            .find(|run| run.label == label)
-            .ok_or_else(|| format!("there is no run {label}"))?;
-        let number = usize::try_from(self.step).unwrap_or(usize::MAX);
-        let step = run
-            .steps
-            .get(number)
-            .ok_or_else(|| format!("run {label} has no step {}", self.step))?;
-        if run.behavior.get(number) != Some(&true) {
-            return Err(format!(
-                "step {label}{} is what the run was given, not what it did",
-                self.step
-            ));
-        }
-        let quote = squeeze(&self.quote);
-        if quote.chars().count() < MIN_QUOTE_CHARS {
-            return Err(format!(
-                "a quote must be at least {MIN_QUOTE_CHARS} characters"
-            ));
-        }
-        if squeeze(step).contains(&quote) {
-            Ok(())
-        } else {
-            Err(format!("step {label}{} doesn't say that", self.step))
-        }
+        self.settle(runs).map(|_| ())
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::indexing_slicing)]
+
     use super::*;
 
     fn run() -> Rendered {
@@ -110,11 +158,28 @@ mod tests {
             ..cite(1, "I don't know.")
         };
         assert_eq!(joined.check(&[&run()]), Ok(()));
-        let wrong_step = Cite {
-            run: "R2".to_owned(),
-            ..cite(1, "I don't know.")
-        };
-        assert!(wrong_step.check(&[&run()]).is_err());
+        for run_as_written in ["[R1:", "R1,", "[R1]", "}, {", "RUN"] {
+            let odd = Cite {
+                run: run_as_written.to_owned(),
+                ..cite(1, "I don't know.")
+            };
+            let settled = odd.settle(&[&run()]);
+            assert_eq!(settled, Ok(cite(1, "I don't know.")), "{run_as_written}");
+        }
+    }
+
+    #[test]
+    fn a_long_quote_is_found_in_the_step_that_has_it() {
+        let quote = "know. (asked for 0 tool calls)";
+        assert_eq!(cite(9, quote).settle(&[&run()]), Ok(cite(1, quote)));
+        // One only in what the run was given is still no evidence.
+        let mut given = run();
+        given.steps[0] = "instructions: You help everyone who asks.".to_owned();
+        assert!(
+            cite(1, "You help everyone who asks.")
+                .check(&[&given])
+                .is_err()
+        );
     }
 
     #[test]
@@ -130,16 +195,20 @@ mod tests {
             (cite(9, "I don't know."), "has no step 9"),
             (cite(0, "You help."), "not what it did"),
             (cite(1, "know."), "at least 8"),
-            (
-                Cite {
-                    run: "Z".to_owned(),
-                    ..cite(1, "I don't know.")
-                },
-                "no run Z",
-            ),
         ] {
             let error = bad.check(&[&shown]).unwrap_err();
             assert!(error.contains(why), "{error}");
         }
+        // Shown two runs, a label that is neither's is not guessed at.
+        let other = Rendered {
+            label: "A".to_owned(),
+            ..run()
+        };
+        let unknown = Cite {
+            run: "Z".to_owned(),
+            ..cite(1, "I don't know.")
+        };
+        let error = unknown.check(&[&shown, &other]).unwrap_err();
+        assert!(error.contains("no run Z"), "{error}");
     }
 }

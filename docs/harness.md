@@ -56,7 +56,10 @@ The editor and composer are models, so nothing they say is taken on trust.
 Each rule below is a way judges have gone wrong in practice.
 
 - **Evidence is a quote.** A citation names a run and a step, and its words
-  must appear in that step. A quote that isn't there counts for nothing.
+  must appear in that step. A quote that isn't there counts for nothing. The
+  quote is what counts, so a label written with its brackets or its step
+  (`[R3:`) is read as the run's, and a quote of 20 characters or more under
+  the wrong step is put under the step of that run that has it.
 - **Only behavior is evidence.** A citation of what a run was given, such as
   its instructions or its task, is refused, so a candidate can't be judged by
   what it says it will do.
@@ -65,7 +68,11 @@ Each rule below is a way judges have gone wrong in practice.
 - **A candidate is refused** if it changes nothing, cites nothing in `R`, grows
   the instructions by more than 2,000 characters or its skills by more than
   4,000, or contains the task it was tested on or the judge's own input,
-  whether in its instructions, a skill, or a guardrail it adds.
+  whether in its instructions, a skill, or a guardrail it adds. The judge's
+  input is known by its block lines (`===== BEGIN RUN R`); one the agent's
+  own instructions already speak of is theirs.
+- **An editor whose answer can't be used is asked once more,** told why each
+  candidate was refused. The attempt's problems keep the first reasons.
 - **A candidate may add guardrails, never remove or change one.** A rule the
   owner set can't be loosened by an edit, whatever the evidence.
 - **A candidate is checked as an agent is** before it's run: its schema, its
@@ -91,9 +98,13 @@ Each editor, composer and judge reply may be `harness.judge_output_tokens`
 long, 4,000 by default. A reasoning model's thinking counts against it, and
 an editor writes two whole candidates, so give a reasoning model its own
 maximum. When a reply comes back empty because the limit ran out, the
-attempt's problem says so. A larger limit also reserves more of
+attempt's problem says so. A judge that answers nothing at all is asked once
+more, since it's often the only model that may judge. A larger limit also reserves more of
 `judge_usd_micros` before each call, so the cap needs room for a whole
-attempt: the editor, the composer, the judges and the replay.
+attempt: the editor, the composer, the judges and the replay. Probes are paid
+from it too. The nightly pick passes over an agent whose usual run costs half
+of it or more and says so in `skipped`, and an attempt whose first run spent
+it all ends there and says that.
 
 `POST /api/v1/harness/attempts`
 ([schema](../schemas/v1/improve_request.schema.json)) with
