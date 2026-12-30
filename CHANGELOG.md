@@ -3,6 +3,22 @@
 All notable changes are listed here. The file is generated from the
 Conventional Commits by [git-cliff](https://git-cliff.org) (`cliff.toml`).
 
+## [0.47.1] - 2026-12-29
+
+### Fixed
+
+- **harness:** An attempt gets as far as trying its edits. Most of them ended
+  before a candidate ran, for reasons that weren't the edits' own:
+  - Block lines the agent's own instructions already speak of are no longer
+    taken for the judge's input pasted in
+  - A citation is no longer refused over its label's punctuation, or a
+    miscounted step when its quote is long enough to find
+  - An editor whose answer can't be used is told why and asked once more, and
+    so is a judge that answers nothing
+  - The nightly pick passes over an agent whose usual run costs half an
+    attempt's money or more, and says so. See
+    [the harness](docs/harness.md)
+
 ## [0.47.0] - 2026-12-29
 
 ### Added
