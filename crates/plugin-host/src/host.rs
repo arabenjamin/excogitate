@@ -301,7 +301,7 @@ impl PluginHost {
         granted: &Granted,
     ) -> Result<(), HostError> {
         for tool in guard(tools, granted) {
-            self.registry.register(tool)?;
+            self.registry.register_owned(&manifest.name, tool)?;
         }
         let time_limit = self.config.source_time_limit(&manifest.name);
         for inner in sources {

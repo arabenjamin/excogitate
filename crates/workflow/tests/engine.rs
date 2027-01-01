@@ -135,6 +135,7 @@ async fn harness(script: Vec<ChaosStep>, extra: Vec<Arc<Fake>>, log: Arc<Recorde
         requested_by: None,
         private: false,
         payer: None,
+        takes_turns: false,
     };
     Harness {
         engine,

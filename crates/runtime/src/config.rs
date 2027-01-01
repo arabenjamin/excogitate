@@ -38,7 +38,9 @@ pub struct Config {
     /// small model's context.
     #[schemars(range(min = 1, max = 1_000_000))]
     pub max_result_chars: usize,
-    /// How many jobs run at once. One suits a single model server.
+    /// How many jobs run at once. Two that write with one plugin's tools
+    /// take turns, so more than one is safe; a model server that answers one
+    /// request at a time gains little from it.
     #[schemars(range(min = 1, max = 64))]
     pub workers: u32,
     /// The longest one workflow run may take, in seconds.

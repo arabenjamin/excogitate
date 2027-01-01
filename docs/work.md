@@ -27,6 +27,15 @@ it succeeded or died.
 - **A retry waits longer each time.** Jobs that are out of attempts are dead.
 - **A panic or a hang costs that job only.**
 
+**Several can run at once:** `workers` in `config.yaml` says how many, one by
+default. A plugin's tool usually reads a record, changes it and saves it whole,
+so two at once could undo each other. So workflow jobs take turns: while one
+runs a writing tool of a plugin, another job's writing tool of the same plugin
+waits. The wait comes out of the waiting run's time limit, and a step whose turn
+never comes fails and says so. Reads, other plugins' tools and a person's chat
+don't wait, and neither does a scheduled `chat`. Turns are kept within one
+process.
+
 There are four kinds. A `chat` that doesn't end in an answer is a failed job,
 so it can't look as though it worked. Chats from schedules pay as purpose
 `schedule`, which is what a provider's `paid_for` matches. A `workflow` job runs

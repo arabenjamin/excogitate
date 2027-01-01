@@ -119,6 +119,7 @@ async fn setup_agent(body: Value, script: Vec<ChaosStep>) -> Setup {
         requested_by: None,
         private: false,
         payer: None,
+        takes_turns: false,
     };
     Setup {
         engine,

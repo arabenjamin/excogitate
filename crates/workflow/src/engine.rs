@@ -276,6 +276,9 @@ pub struct Engine {
     /// Who pays for the runs it starts, inside the providers' caps. Set per
     /// run with [`Engine::paid_by`].
     pub payer: Option<protocol::Payer>,
+    /// True if its runs' writes wait for other such runs' writes to the same
+    /// plugin. Set for jobs with [`Engine::taking_turns`].
+    pub takes_turns: bool,
 }
 
 /// The workflow named, once `inputs` are checked against it.
@@ -352,7 +355,8 @@ impl Engine {
                     .to_owned(),
                 )
                 .with_max_result_chars(chars)
-                .with_probe(probe),
+                .with_probe(probe)
+                .taking_turns(self.takes_turns),
         )
         .map(|session| session.with_stop(self.stop.clone()))
         .map_err(|error| bounded(&error.to_string()))
@@ -385,6 +389,15 @@ impl Engine {
     pub fn paid_by(&self, payer: Option<protocol::Payer>) -> Self {
         Self {
             payer,
+            ..self.clone()
+        }
+    }
+
+    /// The same engine, its runs' writes taking turns with other jobs'.
+    #[must_use]
+    pub fn taking_turns(&self) -> Self {
+        Self {
+            takes_turns: true,
             ..self.clone()
         }
     }

@@ -810,7 +810,7 @@
     },
     "workers": {
       "default": 1,
-      "description": "How many jobs run at once. One suits a single model server.",
+      "description": "How many jobs run at once. Two that write with one plugin's tools\ntake turns, so more than one is safe; a model server that answers one\nrequest at a time gains little from it.",
       "maximum": 64,
       "minimum": 1,
       "type": "integer"

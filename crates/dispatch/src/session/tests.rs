@@ -130,6 +130,7 @@ fn config(offered: &[&str], budget: Budget) -> SessionConfig {
             payer: None,
         },
         probe: None,
+        takes_turns: false,
     }
 }
 
@@ -438,6 +439,116 @@ async fn the_time_budget_stops_a_hung_tool() {
     assert_eq!(receipt.budget_hit, Some(BudgetKind::Time));
     assert!(receipt.tool_calls[0].status.started());
     assert!(receipt.tool_calls[0].duration_ms < 5000);
+}
+
+/// A write that takes a moment, and how many such writes ran at once.
+#[derive(Debug)]
+struct Slow {
+    name: &'static str,
+    effect: Effect,
+    running: Arc<Mutex<(usize, usize)>>,
+}
+
+#[async_trait]
+impl Tool for Slow {
+    fn definition(&self) -> ToolDefinition {
+        ToolDefinition::for_types::<Input, Output>(self.name, "a fixture", self.effect)
+    }
+
+    async fn run(&self, _: Value, _: ToolContext) -> Result<ToolOutput, ToolFailure> {
+        {
+            let mut running = self.running.lock().unwrap();
+            running.0 += 1;
+            running.1 = running.1.max(running.0);
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        self.running.lock().unwrap().0 -= 1;
+        Ok(ToolOutput::new(json!({ "echoed": "done" }), Trust::Trusted))
+    }
+}
+
+/// Runs `first` and `second` in two runs at the same time, and says the most
+/// that ran at once. The tools are `a_write`, `a_other` and `a_read` of owner
+/// `a`, and `b_write` of owner `b`.
+async fn most_at_once(first: (&str, bool), second: (&str, bool)) -> usize {
+    let running = Arc::new(Mutex::new((0, 0)));
+    let mut registry = ToolRegistry::new();
+    for (owner, name, effect) in [
+        ("a", "a_write", Effect::Write),
+        ("a", "a_other", Effect::Write),
+        ("a", "a_read", Effect::Read),
+        ("b", "b_write", Effect::Write),
+    ] {
+        let tool = Slow {
+            name,
+            effect,
+            running: Arc::clone(&running),
+        };
+        registry.register_owned(owner, Arc::new(tool)).unwrap();
+    }
+    let registry = Arc::new(registry);
+    let run = |(name, turns): (&str, bool)| {
+        let mut session = Session::new(
+            Arc::clone(&registry),
+            Arc::new(MemorySink::new()),
+            config(&[name], budget()).taking_turns(turns),
+        )
+        .unwrap();
+        let call = call(name, GOOD_ARGS);
+        async move { session.dispatch(&call).await.status }
+    };
+    let (one, two) = tokio::join!(run(first), run(second));
+    assert_eq!((one, two), (CallStatus::Ran, CallStatus::Ran));
+    running.lock().unwrap().1
+}
+
+#[tokio::test]
+async fn two_jobs_writes_to_one_owner_take_turns_and_nothing_else_waits() {
+    assert_eq!(most_at_once(("a_write", true), ("a_write", true)).await, 1);
+    assert_eq!(most_at_once(("a_write", true), ("a_other", true)).await, 1);
+    // Another owner's records, a read, and a person's chat.
+    assert_eq!(most_at_once(("a_write", true), ("b_write", true)).await, 2);
+    assert_eq!(most_at_once(("a_write", true), ("a_read", true)).await, 2);
+    assert_eq!(most_at_once(("a_write", true), ("a_write", false)).await, 2);
+}
+
+#[tokio::test]
+async fn a_write_whose_turn_never_comes_says_so_and_never_runs() {
+    let hung = Fixture::new("hung", Effect::Write, Behavior::Hang);
+    let quick = Fixture::new("quick", Effect::Write, Behavior::Good);
+    let mut registry = ToolRegistry::new();
+    for tool in [&hung, &quick] {
+        registry
+            .register_owned("a", Arc::clone(tool) as Arc<dyn Tool>)
+            .unwrap();
+    }
+    let registry = Arc::new(registry);
+    let session = |name: &str, max_duration_ms| {
+        let budget = Budget {
+            max_duration_ms,
+            ..budget()
+        };
+        Session::new(
+            Arc::clone(&registry),
+            Arc::new(MemorySink::new()),
+            config(&[name], budget).taking_turns(true),
+        )
+        .unwrap()
+    };
+    let (mut holds, mut waits) = (session("hung", 800), session("quick", 200));
+    let (long, short) = (call("hung", GOOD_ARGS), call("quick", GOOD_ARGS));
+    let (held, waited) = tokio::join!(holds.dispatch(&long), async {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        waits.dispatch(&short).await
+    });
+    assert_eq!(held.status, CallStatus::TimedOut);
+    assert_eq!(waited.status, CallStatus::TimedOut);
+    assert!(waited.content.contains("another job"), "{}", waited.content);
+    assert_eq!(quick.run_count(), 0);
+    // The hung one was stopped, so the turn is free again.
+    let mut after = session("quick", 1_000);
+    let ran = after.dispatch(&call("quick", GOOD_ARGS)).await;
+    assert_eq!(ran.status, CallStatus::Ran);
 }
 
 #[tokio::test]

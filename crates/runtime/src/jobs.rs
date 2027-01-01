@@ -166,6 +166,7 @@ impl JobHandler for WorkflowJob {
             .workflows
             .for_requester(Some(job.requested_by.to_string()), args.private)
             .paid_by(payer)
+            .taking_turns()
             .run(&args.workflow, args.inputs)
             .await
             .map_err(|error| error.to_string())?;

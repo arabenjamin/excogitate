@@ -7,6 +7,7 @@ use std::sync::Arc;
 use plugin_api::{Tool, ToolDefinition};
 use schema::{InvalidSchema, Validator, check_strict};
 use serde_json::Value;
+use tokio::sync::Mutex;
 
 /// The longest tool name, which is also what the wire format allows.
 const MAX_NAME_CHARS: usize = 64;
@@ -36,12 +37,17 @@ pub(crate) struct Registered {
     pub(crate) definition: ToolDefinition,
     pub(crate) input: Validator,
     pub(crate) output: Validator,
+    /// Held while a job's write with this tool runs, and shared by every
+    /// tool of one owner.
+    pub(crate) turn: Arc<Mutex<()>>,
 }
 
 /// Every tool the runtime has. What a run may call is a subset of these.
 #[derive(Debug, Default)]
 pub struct ToolRegistry {
     tools: BTreeMap<String, Registered>,
+    /// Each owner's turn, by its name.
+    turns: BTreeMap<String, Arc<Mutex<()>>>,
 }
 
 fn name_is_valid(name: &str) -> bool {
@@ -67,13 +73,34 @@ impl ToolRegistry {
             .collect()
     }
 
-    /// Adds a tool, after checking what it declares.
+    /// Adds a tool, after checking what it declares. Its writes take turns
+    /// only with each other ([`crate::SessionConfig::taking_turns`]).
     ///
     /// # Errors
     ///
     /// [`RegistryError`] if the name is taken or badly formed, the
     /// description is too long, or a schema isn't strict.
     pub fn register(&mut self, tool: Arc<dyn Tool>) -> Result<(), RegistryError> {
+        self.add(tool, Arc::default())
+    }
+
+    /// Adds a tool of `owner`'s, as [`ToolRegistry::register`] does. The
+    /// writes of all its tools take turns with each other, since they share
+    /// the owner's records.
+    ///
+    /// # Errors
+    ///
+    /// As [`ToolRegistry::register`].
+    pub fn register_owned(
+        &mut self,
+        owner: &str,
+        tool: Arc<dyn Tool>,
+    ) -> Result<(), RegistryError> {
+        let turn = Arc::clone(self.turns.entry(owner.to_owned()).or_default());
+        self.add(tool, turn)
+    }
+
+    fn add(&mut self, tool: Arc<dyn Tool>, turn: Arc<Mutex<()>>) -> Result<(), RegistryError> {
         let definition = tool.definition();
         let name = definition.name.clone();
         let problem = |problem: String| RegistryError::Invalid {
@@ -109,6 +136,7 @@ impl ToolRegistry {
                 definition,
                 input,
                 output,
+                turn,
             },
         );
         Ok(())

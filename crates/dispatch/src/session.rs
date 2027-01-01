@@ -70,12 +70,16 @@ pub struct SessionConfig {
     pub subject: RunSubject,
     /// Set for a Harness² probe: a run with no side effects.
     pub probe: Option<Probe>,
+    /// True if a write waits while another such run's write uses a tool of
+    /// the same owner. Jobs do, so two at once are as safe as one after the
+    /// other; a person's chat doesn't wait.
+    pub takes_turns: bool,
 }
 
 impl SessionConfig {
     /// A run of `subject` within `budget`, offered no tools, private, for no
     /// purpose (so it may not pay), returning [`DEFAULT_RESULT_CHARS`] of a
-    /// result, and not a probe.
+    /// result, not a probe, and not taking turns.
     #[must_use]
     pub fn new(run: RunId, subject: RunSubject, budget: Budget) -> Self {
         Self {
@@ -87,6 +91,7 @@ impl SessionConfig {
             max_result_chars: DEFAULT_RESULT_CHARS,
             subject,
             probe: None,
+            takes_turns: false,
         }
     }
 
@@ -122,6 +127,13 @@ impl SessionConfig {
     #[must_use]
     pub fn with_probe(mut self, probe: Option<Probe>) -> Self {
         self.probe = probe;
+        self
+    }
+
+    /// The same config, its writes taking turns with other runs' or not.
+    #[must_use]
+    pub const fn taking_turns(mut self, takes_turns: bool) -> Self {
+        self.takes_turns = takes_turns;
         self
     }
 }
@@ -1183,19 +1195,47 @@ impl Session {
         effect: crate::Effect,
         arguments: Value,
     ) -> ToolReply {
-        let context = self.tool_context();
         let begun = Instant::now();
-        let tool = Arc::clone(&registered.tool);
-        // A task of its own, so a panicking tool doesn't take the run with it.
-        let task = tokio::spawn(async move { tool.run(arguments, context).await });
-        let abort = task.abort_handle();
-        let joined = self.within(task).await;
+        let waited = if self.config.takes_turns && effect == crate::Effect::Write {
+            let turn = Arc::clone(&registered.turn).lock_owned();
+            match self.within(turn).await {
+                Waited::Done(turn) => Ok(Some(turn)),
+                Waited::OutOfTime => Err(false),
+                Waited::Stopped => Err(true),
+            }
+        } else {
+            Ok(None)
+        };
+        let finished = match waited {
+            Ok(turn) => {
+                // Made after the wait, which came out of the time left.
+                let context = self.tool_context();
+                let tool = Arc::clone(&registered.tool);
+                // A task of its own, so a panicking tool doesn't take the run
+                // with it. It holds the turn, so one that's stopped gives it
+                // up only once it has really ended.
+                let task = tokio::spawn(async move {
+                    let _turn = turn;
+                    tool.run(arguments, context).await
+                });
+                let abort = task.abort_handle();
+                let joined = self.within(task).await;
+                if matches!(joined, Waited::OutOfTime | Waited::Stopped) {
+                    abort.abort();
+                }
+                self.finished(joined, registered)
+            }
+            Err(stopped) => {
+                self.mark_hit(Self::cut_short(stopped));
+                let why = if stopped {
+                    "the runtime is stopping, so the tool never ran"
+                } else {
+                    "the time ran out while another job was using the same plugin, so the tool never ran"
+                };
+                Finished::failed(CallStatus::TimedOut, why.to_owned())
+            }
+        };
         let duration_ms = millis(begun.elapsed());
-
-        if matches!(joined, Waited::OutOfTime | Waited::Stopped) {
-            abort.abort();
-        }
-        let finished = self.finished(joined, registered);
         self.guardrails_ran(finished.status == CallStatus::Ran);
         // What it spent counts whether or not it worked, and each call a
         // plugin made through a capability counts as a tool call.
