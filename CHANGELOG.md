@@ -3,6 +3,18 @@
 All notable changes are listed here. The file is generated from the
 Conventional Commits by [git-cliff](https://git-cliff.org) (`cliff.toml`).
 
+## [0.48.0] - 2027-01-01
+
+### Added
+
+- **dispatch:** Workflow jobs' writes with one plugin's tools
+  take turns, so `workers` can be more than one without two jobs undoing each
+  other's work. The wait comes out of the waiting run's time, and a call whose
+  turn never comes fails and says so. Reads, other plugins' tools and chats
+  don't wait. `workers` still defaults to one. `SessionConfig` and `Engine`
+  gain `takes_turns` (breaking for code that builds them). See
+  [background work](docs/work.md)
+
 ## [0.47.1] - 2026-12-29
 
 ### Fixed
