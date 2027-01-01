@@ -3,6 +3,19 @@
 All notable changes are listed here. The file is generated from the
 Conventional Commits by [git-cliff](https://git-cliff.org) (`cliff.toml`).
 
+## [0.49.0] - 2027-01-01
+
+### Added
+
+- **work:** A job that would only wait leaves its slot to another: while a
+  workflow with a writing step runs as a job, its other runs stay in the
+  queue, and a free worker takes the next job of another sort. Workflows whose
+  steps only read still run side by side. With one worker nothing changes. A
+  `JobHandler` can name a job's `lane`. `JobTransport` gains `queued`, and its
+  `claim` a list of jobs to pass over; stores implement `claim_job_except`
+  (breaking for code that implements either). See
+  [background work](docs/work.md)
+
 ## [0.48.0] - 2027-01-01
 
 ### Added
