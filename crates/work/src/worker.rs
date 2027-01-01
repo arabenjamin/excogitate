@@ -5,14 +5,14 @@
 //! the worker died, and the job is safe to run again.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::{TimeDelta, Utc};
 use schema::{Validator, bounded};
 use serde_json::Value;
-use store::Job;
+use store::{Job, JobId, StoreError};
 use tokio::sync::watch;
 use tokio::time::timeout;
 
@@ -29,6 +29,22 @@ pub trait JobHandler: Send + Sync + std::fmt::Debug {
 
     /// The longest one job may take.
     fn time_limit(&self) -> Duration;
+
+    /// The jobs that `job` belongs with, by a name of the handler's choosing:
+    /// while one that [`JobHandler::keeps_lane`] runs, the others wait in the
+    /// queue and leave the slot to other work. None, the default, belongs
+    /// with nothing.
+    fn lane(&self, job: &Job) -> Option<String> {
+        let _ = job;
+        None
+    }
+
+    /// Whether `job`, now claimed, keeps the rest of its lane waiting until
+    /// it ends.
+    async fn keeps_lane(&self, job: &Job) -> bool {
+        let _ = job;
+        true
+    }
 
     /// Does the work. The payload has already met the schema.
     ///
@@ -153,6 +169,29 @@ pub struct Worker {
     lease: Duration,
     name: String,
     observer: Option<Arc<dyn JobObserver>>,
+    /// Held while a slot picks a job, so two don't pick from one lane.
+    picking: tokio::sync::Mutex<()>,
+    /// The lanes taken by the jobs running now.
+    taken: Mutex<Vec<Lane>>,
+}
+
+/// A lane: a kind of job, and its handler's name for the lane.
+type Lane = (String, String);
+
+/// A lane taken for as long as this is held.
+#[derive(Debug)]
+struct Taken<'a> {
+    lanes: &'a Mutex<Vec<Lane>>,
+    lane: Lane,
+}
+
+impl Drop for Taken<'_> {
+    fn drop(&mut self) {
+        let mut lanes = self.lanes.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(at) = lanes.iter().position(|lane| *lane == self.lane) {
+            lanes.swap_remove(at);
+        }
+    }
 }
 
 impl Worker {
@@ -197,6 +236,8 @@ impl Worker {
             lease: longest.saturating_add(options.lease_margin),
             name: name.into(),
             observer: None,
+            picking: tokio::sync::Mutex::new(()),
+            taken: Mutex::default(),
         })
     }
 
@@ -235,7 +276,7 @@ impl Worker {
         let name = format!("{}-{slot}", self.name);
         while !*shutdown.borrow() {
             match self.claim_next(&name).await {
-                Some(job) => self.process(&name, job).await,
+                Some((job, _lane)) => self.process(&name, job).await,
                 None => {
                     // A closed channel means nobody can ever say stop.
                     let _ = timeout(self.options.poll, shutdown.changed()).await;
@@ -244,17 +285,73 @@ impl Worker {
         }
     }
 
-    async fn claim_next(&self, name: &str) -> Option<Job> {
-        let now = Utc::now();
-        let lease = TimeDelta::from_std(self.lease).unwrap_or(TimeDelta::MAX);
-        let until = now.checked_add_signed(lease)?;
-        match self.transport.claim(name, &self.kinds, now, until).await {
-            Ok(job) => job,
+    /// The next job to run, and the lane it takes, if it takes one.
+    async fn claim_next(&self, name: &str) -> Option<(Job, Option<Taken<'_>>)> {
+        let _picking = self.picking.lock().await;
+        match self.claim_free(name).await {
+            Ok(job) => {
+                let job = job?;
+                let lane = self.take_lane(&job).await;
+                Some((job, lane))
+            }
             Err(error) => {
                 faults::problem("couldn't claim a job", &error.to_string());
                 None
             }
         }
+    }
+
+    /// Claims the next job whose lane is free.
+    async fn claim_free(&self, name: &str) -> Result<Option<Job>, StoreError> {
+        let waiting = self.held_back().await?;
+        let now = Utc::now();
+        let lease = TimeDelta::from_std(self.lease).unwrap_or(TimeDelta::MAX);
+        let Some(until) = now.checked_add_signed(lease) else {
+            return Ok(None);
+        };
+        self.transport
+            .claim(name, &self.kinds, &waiting, now, until)
+            .await
+    }
+
+    fn lane_of(&self, job: &Job) -> Option<Lane> {
+        let name = self.handlers.get(&job.kind)?.handler.lane(job)?;
+        Some((job.kind.clone(), name))
+    }
+
+    /// The queued jobs whose lane is taken. With none taken, as always with
+    /// one worker, the queue isn't read.
+    async fn held_back(&self) -> Result<Vec<JobId>, StoreError> {
+        let taken = self
+            .taken
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if taken.is_empty() {
+            return Ok(Vec::new());
+        }
+        let queued = self.transport.queued().await?;
+        Ok(queued
+            .iter()
+            .filter(|job| self.lane_of(job).is_some_and(|lane| taken.contains(&lane)))
+            .map(|job| job.id)
+            .collect())
+    }
+
+    async fn take_lane(&self, job: &Job) -> Option<Taken<'_>> {
+        let lane = self.lane_of(job)?;
+        let handler = &self.handlers.get(&job.kind)?.handler;
+        if !handler.keeps_lane(job).await {
+            return None;
+        }
+        self.taken
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(lane.clone());
+        Some(Taken {
+            lanes: &self.taken,
+            lane,
+        })
     }
 
     async fn process(&self, name: &str, job: Job) {

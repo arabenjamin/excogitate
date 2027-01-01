@@ -36,6 +36,12 @@ never comes fails and says so. Reads, other plugins' tools and a person's chat
 don't wait, and neither does a scheduled `chat`. Turns are kept within one
 process.
 
+Two runs of one workflow would mostly wait for each other, each holding a
+worker. So while a workflow with a writing step runs, its other runs stay in the
+queue, and a free worker takes the next job of another sort. Runs of a workflow
+whose steps only read go side by side. Runs of two different workflows that
+write with one plugin still can hold two workers.
+
 There are four kinds. A `chat` that doesn't end in an answer is a failed job,
 so it can't look as though it worked. Chats from schedules pay as purpose
 `schedule`, which is what a provider's `paid_for` matches. A `workflow` job runs

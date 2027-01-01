@@ -833,6 +833,28 @@ pub async fn a_job_is_claimed_only_by_a_worker_for_its_kind(store: &dyn Store) {
     assert_eq!(theirs.id, other_id);
 }
 
+/// A claim told to pass over jobs takes the next one, and leaves them alone.
+pub async fn a_claim_passes_over_the_jobs_it_is_told_to(store: &dyn Store) {
+    let (first, second) = (job(9, 1), job(0, 1));
+    let (first_id, second_id) = (first.id, second.id);
+    store
+        .apply(
+            UnitOfWork::new()
+                .with(WriteOp::EnqueueJob(first))
+                .with(WriteOp::EnqueueJob(second)),
+        )
+        .await
+        .unwrap();
+    let both = [first_id, second_id];
+    let kinds = kinds();
+    let claim = |except| store.claim_job_except("w", &kinds, except, at(10), at(100));
+    assert_eq!(claim(&both).await.unwrap(), None);
+    assert_eq!(claim(&both[..1]).await.unwrap().unwrap().id, second_id);
+    let left = store.get_job(first_id).await.unwrap().unwrap();
+    assert_eq!((left.status, left.attempts), (JobStatus::Queued, 0));
+    assert_eq!(claim(&[]).await.unwrap().unwrap().id, first_id);
+}
+
 /// A job waits for its time.
 pub async fn a_future_job_is_not_claimed(store: &dyn Store) {
     store

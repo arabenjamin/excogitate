@@ -593,10 +593,11 @@ impl JobQueue for MemoryStore {
         Ok(Page::from_sorted(jobs.into_iter().cloned(), page))
     }
 
-    async fn claim_job(
+    async fn claim_job_except(
         &self,
         worker: &str,
         kinds: &[String],
+        except: &[JobId],
         now: DateTime<Utc>,
         lease_until: DateTime<Utc>,
     ) -> Result<Option<Job>, StoreError> {
@@ -608,7 +609,9 @@ impl JobQueue for MemoryStore {
         let Some(job) = state
             .jobs
             .values_mut()
-            .filter(|job| runnable(job, now) && kinds.contains(&job.kind))
+            .filter(|job| {
+                runnable(job, now) && kinds.contains(&job.kind) && !except.contains(&job.id)
+            })
             .min_by_key(|job| (std::cmp::Reverse(job.priority), job.run_at, job.id))
         else {
             return Ok(None);

@@ -231,6 +231,29 @@ async fn every_step_of_a_run_names_who_asked_for_it() {
 }
 
 #[tokio::test]
+async fn a_workflow_writes_if_one_of_its_tool_steps_does() {
+    let log = Arc::new(Recorder::default());
+    let writer = tool("writer", Ok(json!({ "text": "kept" })), 0, &log);
+    let reader = Arc::new(Fake {
+        name: "reader",
+        effect: Effect::Read,
+        reply: Ok(json!({ "text": "found" })),
+        cost: 0,
+        delay: Duration::ZERO,
+        log: Arc::clone(&log),
+    });
+    let harness = harness(vec![], vec![writer, reader], log).await;
+    let text = json!({ "text": "{{inputs.subject}}" });
+    let read = tool_step("read", "reader", &text);
+    define(&harness, json!([read, agent_step()]), json!({})).await;
+    assert!(!harness.engine.writes("flow").await.unwrap());
+    let write = tool_step("write", "writer", &text);
+    define(&harness, json!([read, write]), json!({})).await;
+    assert!(harness.engine.writes("flow").await.unwrap());
+    assert!(!harness.engine.writes("nowhere").await.unwrap());
+}
+
+#[tokio::test]
 async fn steps_feed_each_other_in_order() {
     let log = Arc::new(Recorder::default());
     let fake = tool(

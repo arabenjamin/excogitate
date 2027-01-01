@@ -6,7 +6,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use serde_json::Value;
-use store::{Job, JobId, Store, StoreError, WriteOp};
+use store::{Job, JobId, JobStatus, MAX_PAGE_LIMIT, PageRequest, Store, StoreError, WriteOp};
 
 /// What became of an enqueue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,7 +27,15 @@ pub trait JobTransport: Send + Sync + std::fmt::Debug {
     /// [`StoreError`] if it can't be queued.
     async fn enqueue(&self, job: Job) -> Result<Enqueued, StoreError>;
 
-    /// Claims the next runnable job of one of `kinds`, if there is one.
+    /// The jobs waiting to be claimed, in no set order.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError`] if they can't be read.
+    async fn queued(&self) -> Result<Vec<Job>, StoreError>;
+
+    /// Claims the next runnable job of one of `kinds`, if there is one,
+    /// passing over those in `except`.
     ///
     /// # Errors
     ///
@@ -36,6 +44,7 @@ pub trait JobTransport: Send + Sync + std::fmt::Debug {
         &self,
         worker: &str,
         kinds: &[String],
+        except: &[JobId],
         now: DateTime<Utc>,
         lease_until: DateTime<Utc>,
     ) -> Result<Option<Job>, StoreError>;
@@ -77,14 +86,31 @@ impl JobTransport for StoreTransport {
         }
     }
 
+    async fn queued(&self) -> Result<Vec<Job>, StoreError> {
+        let mut jobs = Vec::new();
+        loop {
+            let offset = u32::try_from(jobs.len()).unwrap_or(u32::MAX);
+            let page = PageRequest::new(MAX_PAGE_LIMIT, offset)?;
+            let found = self.0.list_jobs(Some(JobStatus::Queued), page).await?;
+            let more = found.has_more && !found.items.is_empty();
+            jobs.extend(found.items);
+            if !more {
+                return Ok(jobs);
+            }
+        }
+    }
+
     async fn claim(
         &self,
         worker: &str,
         kinds: &[String],
+        except: &[JobId],
         now: DateTime<Utc>,
         lease_until: DateTime<Utc>,
     ) -> Result<Option<Job>, StoreError> {
-        self.0.claim_job(worker, kinds, now, lease_until).await
+        self.0
+            .claim_job_except(worker, kinds, except, now, lease_until)
+            .await
     }
 
     async fn complete(&self, id: JobId, worker: &str, result: Value) -> Result<(), StoreError> {

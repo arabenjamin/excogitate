@@ -157,6 +157,21 @@ impl JobHandler for WorkflowJob {
         self.0.workflows.limits.time_limit.saturating_add(MARGIN)
     }
 
+    /// Its workflow: two runs of one use the same plugins, so the second
+    /// would hold a slot only to wait its turn.
+    fn lane(&self, job: &Job) -> Option<String> {
+        Some(job.payload.get("workflow")?.as_str()?.to_owned())
+    }
+
+    /// Runs that only read have no turn to wait for.
+    async fn keeps_lane(&self, job: &Job) -> bool {
+        let Some(workflow) = self.lane(job) else {
+            return false;
+        };
+        // One that can't be read fails when it runs, and says why.
+        self.0.workflows.writes(&workflow).await.unwrap_or(false)
+    }
+
     async fn run(&self, job: &Job) -> Result<Value, JobFailure> {
         let args: WorkflowArgs =
             serde_json::from_value(job.payload.clone()).map_err(|error| error.to_string())?;

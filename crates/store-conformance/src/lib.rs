@@ -45,7 +45,7 @@ macro_rules! store_conformance {
             unit_of_work_spans_kinds, unit_of_work_is_atomic,
             tasks_filter_by_status_and_due_time, working_memory_expires,
             job_keeps_who_requested_it, jobs_claim_by_priority_then_time, a_future_job_is_not_claimed,
-            a_job_is_claimed_only_by_a_worker_for_its_kind,
+            a_job_is_claimed_only_by_a_worker_for_its_kind, a_claim_passes_over_the_jobs_it_is_told_to,
             a_job_is_claimed_once, a_lapsed_lease_is_claimed_again, completing_needs_the_lease,
             a_failing_job_retries_then_dies, a_lease_lapsing_on_the_last_attempt_is_dead,
             a_lease_must_end_after_now, a_claim_tie_goes_to_the_lowest_id, failing_needs_the_lease,

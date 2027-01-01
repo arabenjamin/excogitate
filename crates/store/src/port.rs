@@ -179,6 +179,24 @@ pub trait JobQueue {
         kinds: &[String],
         now: DateTime<Utc>,
         lease_until: DateTime<Utc>,
+    ) -> Result<Option<Job>, StoreError> {
+        self.claim_job_except(worker, kinds, &[], now, lease_until)
+            .await
+    }
+
+    /// As [`JobQueue::claim_job`], passing over the jobs in `except`, which
+    /// stay as they are for a later claim.
+    ///
+    /// # Errors
+    ///
+    /// As [`JobQueue::claim_job`].
+    async fn claim_job_except(
+        &self,
+        worker: &str,
+        kinds: &[String],
+        except: &[JobId],
+        now: DateTime<Utc>,
+        lease_until: DateTime<Utc>,
     ) -> Result<Option<Job>, StoreError>;
 
     /// Marks a claimed job finished, and keeps what it produced. The worker

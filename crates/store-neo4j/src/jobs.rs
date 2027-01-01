@@ -54,6 +54,7 @@ async fn claim_in(
     txn: &mut Txn,
     worker: &str,
     kinds: &[String],
+    except: &[JobId],
     now: DateTime<Utc>,
     lease_until: DateTime<Utc>,
 ) -> Result<Option<Job>, StoreError> {
@@ -74,6 +75,7 @@ async fn claim_in(
         query(&format!(
             "MATCH (j:Job) WHERE ((j.status = 'queued' AND j.run_at <= $now) \
                OR (j.status = 'claimed' AND j.lease_until <= $now)) AND j.kind IN $kinds \
+               AND NOT j.id IN $except \
              WITH j ORDER BY j.priority DESC, j.run_at, j.id LIMIT 1 \
              SET j.status = 'claimed', j.attempts = j.attempts + 1, \
                j.lease_worker = $worker, j.lease_until = $until \
@@ -81,6 +83,10 @@ async fn claim_in(
         ))
         .param("now", at(now))
         .param("kinds", kinds.to_vec())
+        .param(
+            "except",
+            except.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        )
         .param("worker", worker)
         .param("until", at(lease_until)),
     )
@@ -121,10 +127,11 @@ impl JobQueue for Neo4jStore {
         page_of(&rows, page, codec::job)
     }
 
-    async fn claim_job(
+    async fn claim_job_except(
         &self,
         worker: &str,
         kinds: &[String],
+        except: &[JobId],
         now: DateTime<Utc>,
         lease_until: DateTime<Utc>,
     ) -> Result<Option<Job>, StoreError> {
@@ -133,7 +140,7 @@ impl JobQueue for Neo4jStore {
         }
         retrying!({
             let mut txn = self.begin().await?;
-            let outcome = claim_in(&mut txn, worker, kinds, now, lease_until).await;
+            let outcome = claim_in(&mut txn, worker, kinds, except, now, lease_until).await;
             finish(txn, outcome).await
         })
     }

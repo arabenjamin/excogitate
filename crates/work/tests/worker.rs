@@ -435,3 +435,108 @@ fn an_outcome_is_one_word() {
     assert_eq!(work::JobOutcome::Retried.as_str(), "retried");
     assert_eq!(work::JobOutcome::Dead.as_str(), "dead");
 }
+
+/// Jobs in lanes named by their payload's `lane`. Each takes a moment, and
+/// says when it began and ended, by its `n`.
+#[derive(Debug, Default)]
+struct Laned {
+    /// What happened, in order: a job's number, and whether it ended.
+    log: std::sync::Mutex<Vec<(u64, bool)>>,
+    /// True if no job keeps its lane.
+    shares: bool,
+}
+
+#[async_trait]
+impl JobHandler for Laned {
+    fn kind(&self) -> &'static str {
+        "laned"
+    }
+
+    fn payload_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "additionalProperties": false,
+            "properties": { "n": { "type": "integer" }, "lane": { "type": "string" } }
+        })
+    }
+
+    fn time_limit(&self) -> Duration {
+        Duration::from_secs(5)
+    }
+
+    fn lane(&self, job: &Job) -> Option<String> {
+        Some(job.payload.get("lane")?.as_str()?.to_owned())
+    }
+
+    async fn keeps_lane(&self, _: &Job) -> bool {
+        !self.shares
+    }
+
+    async fn run(&self, job: &Job) -> Result<Value, work::JobFailure> {
+        let n = job.payload["n"].as_u64().unwrap();
+        self.log.lock().unwrap().push((n, false));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        self.log.lock().unwrap().push((n, true));
+        // Every one in lane `a` fails: a failed job gives its lane up too.
+        if job.payload["lane"] == "a" {
+            return Err("it broke".to_owned().into());
+        }
+        Ok(json!({}))
+    }
+}
+
+/// Runs jobs 1 and 2 of lane `a` and then 3 of lane `b` on two workers, and
+/// returns what happened.
+async fn two_of_a_and_one_of_b(shares: bool) -> Vec<(u64, bool)> {
+    let handler = Arc::new(Laned {
+        shares,
+        ..Laned::default()
+    });
+    let store = Arc::new(MemoryStore::new(3));
+    let transport = Arc::new(StoreTransport(Arc::clone(&store) as _));
+    let start = Utc::now() - chrono::Duration::seconds(10);
+    let mut ids = Vec::new();
+    for (n, lane) in [(1, "a"), (2, "a"), (3, "b")] {
+        let mut queued = job("laned", json!({ "n": n, "lane": lane }), 1);
+        queued.run_at = start + chrono::Duration::seconds(n);
+        ids.push(queued.id);
+        transport.enqueue(queued).await.unwrap();
+    }
+    let options = WorkerOptions {
+        concurrency: 2,
+        ..quick()
+    };
+    let worker = Worker::new(transport, vec![handler.clone() as _], options, "w").unwrap();
+    let (stop, shutdown) = watch::channel(false);
+    let running = tokio::spawn(Arc::new(worker).run(shutdown));
+    for id in ids {
+        for _ in 0..600 {
+            let status = store.get_job(id).await.unwrap().unwrap().status;
+            if matches!(status, JobStatus::Succeeded | JobStatus::Dead) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+    stop.send(true).unwrap();
+    running.await.unwrap();
+    handler.log.lock().unwrap().clone()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_whose_lane_is_taken_leaves_the_slot_to_another() {
+    let log = two_of_a_and_one_of_b(false).await;
+    let at = |what| log.iter().position(|seen| *seen == what).unwrap();
+    // 2 was next in the queue, and 3 ran beside 1 instead. 2 had its turn
+    // once 1 had failed.
+    assert!(at((3, false)) < at((1, true)), "{log:?}");
+    assert!(at((1, true)) < at((2, false)), "{log:?}");
+    assert_eq!(log.len(), 6, "{log:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn jobs_that_dont_keep_their_lane_run_side_by_side() {
+    let log = two_of_a_and_one_of_b(true).await;
+    let at = |what| log.iter().position(|seen| *seen == what).unwrap();
+    assert!(at((2, false)) < at((1, true)), "{log:?}");
+}

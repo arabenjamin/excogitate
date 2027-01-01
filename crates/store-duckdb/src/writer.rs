@@ -32,6 +32,7 @@ pub(crate) enum Command {
     Claim {
         worker: String,
         kinds: Vec<String>,
+        except: Vec<JobId>,
         now: DateTime<Utc>,
         lease_until: DateTime<Utc>,
         reply: Reply<Option<Job>>,
@@ -196,11 +197,12 @@ impl Writer<'_> {
             Command::Claim {
                 worker,
                 kinds,
+                except,
                 now,
                 lease_until,
                 reply,
             } => {
-                let _ = reply.send(self.claim(&worker, &kinds, now, lease_until));
+                let _ = reply.send(self.claim(&worker, &kinds, &except, now, lease_until));
             }
             Command::Complete {
                 id,
@@ -707,14 +709,21 @@ impl Writer<'_> {
         &self,
         worker: &str,
         kinds: &[String],
+        except: &[JobId],
         now: DateTime<Utc>,
         lease_until: DateTime<Utc>,
     ) -> Result<Option<Job>, StoreError> {
         if lease_until <= now {
             return Err(StoreError::Invalid("a lease must end after now".to_owned()));
         }
-        // Only the count of kinds goes into the text; the kinds are bound.
+        // Only how many there are goes into the text; the values are bound.
         let places = vec!["?"; kinds.len()].join(", ");
+        let passed_over = if except.is_empty() {
+            String::new()
+        } else {
+            format!("AND id NOT IN ({})", vec!["?"; except.len()].join(", "))
+        };
+        let except: Vec<String> = except.iter().map(ToString::to_string).collect();
         self.transaction(|| {
             self.connection
                 .execute(
@@ -731,11 +740,12 @@ impl Writer<'_> {
                 "SELECT id FROM jobs
                  WHERE ((status = 'queued' AND run_at <= ?)
                     OR (status = 'claimed' AND lease_until <= ?))
-                   AND kind IN ({places})
+                   AND kind IN ({places}) {passed_over}
                  ORDER BY priority DESC, run_at, id LIMIT 1"
             );
             let mut bound: Vec<&dyn duckdb::ToSql> = vec![&now, &now];
             bound.extend(kinds.iter().map(|kind| kind as &dyn duckdb::ToSql));
+            bound.extend(except.iter().map(|id| id as &dyn duckdb::ToSql));
             let next = self
                 .connection
                 .query_row(&sql, duckdb::params_from_iter(bound), |row| {

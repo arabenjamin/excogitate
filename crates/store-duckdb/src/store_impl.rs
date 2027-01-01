@@ -484,18 +484,21 @@ impl JobQueue for DuckDbStore {
         .await
     }
 
-    async fn claim_job(
+    async fn claim_job_except(
         &self,
         worker: &str,
         kinds: &[String],
+        except: &[JobId],
         now: DateTime<Utc>,
         lease_until: DateTime<Utc>,
     ) -> Result<Option<Job>, StoreError> {
         let worker = worker.to_owned();
         let kinds = kinds.to_vec();
+        let except = except.to_vec();
         self.send(|reply| Command::Claim {
             worker,
             kinds,
+            except,
             now,
             lease_until,
             reply,

@@ -416,6 +416,25 @@ impl Engine {
         self.checked(name, inputs).await.map(|_| ())
     }
 
+    /// Whether a tool step of workflow `name` writes, and so may wait for
+    /// another run of it that's [taking turns](Engine::taking_turns). What
+    /// its agents may do isn't counted. False if there's no such workflow.
+    ///
+    /// # Errors
+    ///
+    /// [`WorkflowError`] if the store fails, or the definition can't be read.
+    pub async fn writes(&self, name: &str) -> Result<bool, WorkflowError> {
+        let workflow: Option<Workflow> = self.definition(DefinitionKind::Workflow, name).await?;
+        Ok(workflow.is_some_and(|workflow| {
+            workflow.steps.iter().any(|step| match step {
+                Step::Tool {
+                    tool, arguments, ..
+                } => self.registry.effect_of(tool, arguments) == Some(dispatch::Effect::Write),
+                Step::Agent { .. } | Step::Answer { .. } => false,
+            })
+        }))
+    }
+
     /// Runs `workflow`'s steps on `inputs`, each as a probe if `probe` is
     /// given.
     pub(crate) async fn run_steps(
